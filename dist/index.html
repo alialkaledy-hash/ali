@@ -18,148 +18,106 @@
       (function() {
         const sbScript = document.createElement('script');
         sbScript.src = 'https://cdn.' + 'jsdelivr.net/npm/@supabase/supabase-js@2';
-        sbScript.onload = initFarmImageIntegration;
+        sbScript.onload = initSeparateImageTable;
         document.head.appendChild(sbScript);
 
-        function initFarmImageIntegration() {
+        function initSeparateImageTable() {
           const SUPABASE_URL = 'https://' + 'wwxgsadsyflbvxktzcbw' + '.supabase.co';
           const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind3eGdzYWRzeWZsYnZ4a3R6Y2J3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwOTAsImV4cCI6MjA5MjQ1NzA5MH0.7y-bJMnNFAYxHVPDDHY_dmhXld_MuU6ZyJDkXGuggwE';
           const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
           let currentUploadedUrl = null;
-          let lastSavedBookingInfo = null;
 
-          // الصعود في العناصر للوصول إلى حاوية النافذة الكاملة التي تضم العنوان والحقول
           function findFullModal(btn) {
             let el = btn.parentElement;
-            for (let i = 0; i < 10 && el; i++) {
+            for (let i = 0; i < 12 && el; i++) {
               const txt = el.innerText || '';
-              if (txt.includes('حجز جديد') || txt.includes('تعديل الحجز')) {
-                return el;
-              }
+              if (txt.includes('حجز جديد') || txt.includes('تعديل الحجز')) return el;
               el = el.parentElement;
             }
             return btn.closest('div[role="dialog"]') || document.body;
           }
 
-          // استخراج التاريخ والاسم والهاتف والفترة من النافذة الكاملة
-          function getModalBookingInfo(modal) {
-            const textInputs = Array.from(modal.querySelectorAll('input:not([type="file"])'));
-            const customerName = textInputs[0] ? textInputs[0].value.trim() : '';
-            const phoneNumber = textInputs[1] ? textInputs[1].value.trim() : '';
-            const textContent = (modal.innerText || '') + ' ' + (document.body.innerText || '');
+          function getModalInfo(modal) {
+            const inputs = Array.from(modal.querySelectorAll('input:not([type="file"])'));
+            const name = inputs[0] ? inputs[0].value.trim() : '';
+            const phone = inputs[1] ? inputs[1].value.trim() : '';
+            const txt = (modal.innerText || '') + ' ' + (document.body.innerText || '');
 
-            let dateStr = null;
-            const headerMatch = textContent.match(/(?:حجز جديد|تعديل الحجز)\s*[-–]\s*(\d{2})-(\d{2})-(\d{4})/);
-            if (headerMatch) {
-              dateStr = `${headerMatch[3]}-${headerMatch[2]}-${headerMatch[1]}`;
-            } else {
-              const anyDate = textContent.match(/(\d{2})-(\d{2})-(\d{4})/);
-              if (anyDate) dateStr = `${anyDate[3]}-${anyDate[2]}-${anyDate[1]}`;
-            }
+            let dateStr = '';
+            const m = txt.match(/(?:حجز جديد|تعديل الحجز)\s*[-–]\s*(\d{2}-\d{2}-\d{4})/) || txt.match(/(\d{2}-\d{2}-\d{4})/);
+            if (m) dateStr = m[1];
 
-            let periodAr = null;
-            let periodEn = null;
-            if (textContent.includes('صباحي')) { periodAr = 'صباحي'; periodEn = 'morning'; }
-            else if (textContent.includes('مسائي')) { periodAr = 'مسائي'; periodEn = 'evening'; }
-            else if (textContent.includes('يوم كامل')) { periodAr = 'يوم كامل'; periodEn = 'full_day'; }
+            let period = '';
+            if (txt.includes('صباحي')) period = 'صباحي';
+            else if (txt.includes('مسائي')) period = 'مسائي';
+            else if (txt.includes('يوم كامل')) period = 'يوم كامل';
 
-            return {
-              customer_name: customerName,
-              phone_number: phoneNumber,
-              date: dateStr,
-              periodAr,
-              periodEn
-            };
+            return { customer_name: name, phone_number: phone, booking_date: dateStr, period: period };
           }
 
-          // البحث عن السجل المطابق في جدول bookings
-          async function findMatchingBooking(info, onlyWithImage = false) {
-            if (!info || !info.date) return null;
-
-            // 1. البحث بالتاريخ + اسم المستأجر
+          // جلب الصورة من الجدول الجديد tenant_images
+          async function fetchSavedImage(info) {
+            // 1. البحث بالتاريخ + الفترة
+            if (info.booking_date && info.period) {
+              const { data } = await sb.from('tenant_images')
+                .select('*')
+                .eq('booking_date', info.booking_date)
+                .eq('period', info.period)
+                .order('id', { ascending: false })
+                .limit(1);
+              if (data && data.length > 0) return data[0];
+            }
+            // 2. البحث باسم المستأجر
             if (info.customer_name) {
-              let q = sb.from('bookings').select('id, identity_image_url').eq('date', info.date).eq('customer_name', info.customer_name);
-              if (onlyWithImage) q = q.not('identity_image_url', 'is', null);
-              const { data } = await q.order('id', { ascending: false }).limit(1);
+              const { data } = await sb.from('tenant_images')
+                .select('*')
+                .eq('customer_name', info.customer_name)
+                .order('id', { ascending: false })
+                .limit(1);
               if (data && data.length > 0) return data[0];
             }
-
-            // 2. البحث بالتاريخ + رقم الهاتف
-            if (info.phone_number) {
-              let q = sb.from('bookings').select('id, identity_image_url').eq('date', info.date).eq('phone_number', info.phone_number);
-              if (onlyWithImage) q = q.not('identity_image_url', 'is', null);
-              const { data } = await q.order('id', { ascending: false }).limit(1);
-              if (data && data.length > 0) return data[0];
-            }
-
-            // 3. البحث بالتاريخ + الفترة (عربي أو إنجليزي)
-            if (info.periodAr || info.periodEn) {
-              let q = sb.from('bookings').select('id, identity_image_url').eq('date', info.date)
-                .or(`period.eq.${info.periodAr},period.eq.${info.periodEn}`);
-              if (onlyWithImage) q = q.not('identity_image_url', 'is', null);
-              const { data } = await q.order('id', { ascending: false }).limit(1);
-              if (data && data.length > 0) return data[0];
-            }
-
-            // 4. آخر حجز في نفس التاريخ
-            let q = sb.from('bookings').select('id, identity_image_url').eq('date', info.date);
-            if (onlyWithImage) q = q.not('identity_image_url', 'is', null);
-            const { data } = await q.order('id', { ascending: false }).limit(1);
-            return (data && data.length > 0) ? data[0] : null;
+            return null;
           }
 
-          // جلب الصورة المحفوظة وعرضها عند فتح الحجز
-          async function loadExistingImage(modal, previewImg, previewLink, statusText) {
-            const info = getModalBookingInfo(modal);
-            const booking = await findMatchingBooking(info, true);
-            if (booking && booking.identity_image_url) {
-              currentUploadedUrl = booking.identity_image_url;
-              previewImg.src = currentUploadedUrl;
-              previewLink.href = currentUploadedUrl;
-              previewImg.style.display = 'block';
-              statusText.innerText = '✅ صورة المستأجر محفوظة (اضغط عليها للتكبير)';
-              statusText.style.color = '#2e7d32';
-              return true;
-            }
-            return false;
-          }
+          // حفظ أو تحديث الصورة في الجدول الجديد tenant_images
+          async function saveToImagesTable(info, imageUrl, statusText) {
+            if (!imageUrl) return;
+            const existing = await fetchSavedImage(info);
 
-          // تثبيت رابط الصورة في جدول bookings
-          async function saveImageToDB(info, imageUrl, statusText) {
-            if (!imageUrl || !info || !info.date) return false;
-            const booking = await findMatchingBooking(info, false);
-            if (!booking) return false;
+            if (existing && existing.id) {
+              const { error } = await sb.from('tenant_images')
+                .update({
+                  image_url: imageUrl,
+                  customer_name: info.customer_name || existing.customer_name,
+                  phone_number: info.phone_number || existing.phone_number
+                })
+                .eq('id', existing.id);
 
-            const { error: updateErr } = await sb.from('bookings')
-              .update({ identity_image_url: imageUrl })
-              .eq('id', booking.id);
+              if (!error && statusText) {
+                statusText.innerText = '✅ تم تحديث الصورة وحفظها في الجدول المستقل!';
+                statusText.style.color = '#2e7d32';
+              }
+            } else {
+              const { error } = await sb.from('tenant_images')
+                .insert([{
+                  customer_name: info.customer_name,
+                  phone_number: info.phone_number,
+                  booking_date: info.booking_date,
+                  period: info.period,
+                  image_url: imageUrl
+                }]);
 
-            if (updateErr) {
-              if (statusText) {
-                statusText.innerText = '❌ خطأ قاعدة البيانات: ' + updateErr.message;
+              if (!error && statusText) {
+                statusText.innerText = '✅ تم حفظ الصورة بنجاح في جدول الصور!';
+                statusText.style.color = '#2e7d32';
+              } else if (error && statusText) {
+                statusText.innerText = '❌ خطأ حفظ: ' + error.message;
                 statusText.style.color = '#dc2626';
               }
-              return false;
             }
-            return true;
           }
 
-          // مراقبة طلبات الشبكة لربط الصورة فور إنشاء حجز جديد
-          const origFetch = window.fetch;
-          window.fetch = async function(...args) {
-            const response = await origFetch.apply(this, args);
-            try {
-              const url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
-              if (url.includes('/rest/v1/bookings') && currentUploadedUrl && lastSavedBookingInfo) {
-                setTimeout(() => saveImageToDB(lastSavedBookingInfo, currentUploadedUrl, null), 700);
-                setTimeout(() => saveImageToDB(lastSavedBookingInfo, currentUploadedUrl, null), 2000);
-              }
-            } catch (e) {}
-            return response;
-          };
-
-          // مراقبة فتح نافذة الحجز أو التعديل
           const observer = new MutationObserver(() => {
             const buttons = Array.from(document.querySelectorAll('button'));
             const actionBtn = buttons.find(b => {
@@ -173,7 +131,6 @@
             if (!modal || modal.querySelector('#tenant-photo-box')) return;
 
             currentUploadedUrl = null;
-            lastSavedBookingInfo = getModalBookingInfo(modal);
 
             const box = document.createElement('div');
             box.id = 'tenant-photo-box';
@@ -213,13 +170,23 @@
             const previewImg = box.querySelector('#tenant-img-preview');
             const previewLink = box.querySelector('#tenant-img-link');
 
+            // استرجاع الصورة المحفوظة عند فتح النافذة
             setTimeout(async () => {
-              const found = await loadExistingImage(modal, previewImg, previewLink, statusText);
-              if (!found && !currentUploadedUrl) {
+              const info = getModalInfo(modal);
+              const saved = await fetchSavedImage(info);
+              if (saved && saved.image_url) {
+                currentUploadedUrl = saved.image_url;
+                previewImg.src = currentUploadedUrl;
+                previewLink.href = currentUploadedUrl;
+                previewImg.style.display = 'block';
+                statusText.innerText = '✅ صورة المستأجر محفوظة (اضغط عليها للتكبير)';
+                statusText.style.color = '#2e7d32';
+              } else {
                 statusText.innerText = 'لم يتم إرفاق صورة بعد';
               }
-            }, 350);
+            }, 300);
 
+            // رفع وحفظ الصورة فوراً عند اختيارها
             fileInput.addEventListener('change', async (e) => {
               const file = e.target.files[0];
               if (!file) return;
@@ -242,30 +209,23 @@
                   .getPublicUrl(fileName);
 
                 currentUploadedUrl = data.publicUrl;
-                lastSavedBookingInfo = getModalBookingInfo(modal);
                 previewImg.src = currentUploadedUrl;
                 previewLink.href = currentUploadedUrl;
                 previewImg.style.display = 'block';
 
-                const savedNow = await saveImageToDB(lastSavedBookingInfo, currentUploadedUrl, statusText);
-                if (savedNow) {
-                  statusText.innerText = '✅ تم رفع وحفظ الصورة في قاعدة البيانات بنجاح!';
-                  statusText.style.color = '#2e7d32';
-                } else {
-                  statusText.innerText = '✅ تم الرفع! اضغط (' + actionBtn.innerText.trim() + ') لتثبيتها';
-                  statusText.style.color = '#2e7d32';
-                }
+                const info = getModalInfo(modal);
+                await saveToImagesTable(info, currentUploadedUrl, statusText);
               } catch (err) {
-                statusText.innerText = '❌ فشل الرفع: ' + err.message;
+                statusText.innerText = '❌ خطأ: ' + err.message;
                 statusText.style.color = '#dc2626';
               }
             });
 
+            // تحديث الاسم والهاتف في جدول الصور عند الضغط على حفظ أو تحديث
             actionBtn.addEventListener('pointerdown', () => {
-              lastSavedBookingInfo = getModalBookingInfo(modal);
               if (currentUploadedUrl) {
-                setTimeout(() => saveImageToDB(lastSavedBookingInfo, currentUploadedUrl, null), 1000);
-                setTimeout(() => saveImageToDB(lastSavedBookingInfo, currentUploadedUrl, null), 2500);
+                const info = getModalInfo(modal);
+                saveToImagesTable(info, currentUploadedUrl, null);
               }
             });
           });
