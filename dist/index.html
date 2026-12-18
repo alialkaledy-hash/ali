@@ -41,6 +41,7 @@
           const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
           let unifiedCache = [];
+          let isFetchingRecords = false;
           let lastCacheTime = 0;
           let debtsListCache = [];
           let currentFilteredDebts = [];
@@ -58,7 +59,6 @@
 
             if (error || !data) return;
 
-            // 1. حساب الديون
             const debts = data.filter(row => {
               const name = (row.customer_name || '').trim();
               if (!name || name === 'صيانة') return false;
@@ -70,7 +70,6 @@
             });
             debtsListCache = debts;
 
-            // 2. حساب عملاء VIP (مرتين أو أكثر)
             const map = new Map();
             data.forEach(row => {
               const name = (row.customer_name || '').trim();
@@ -512,52 +511,60 @@
             if (!force && unifiedCache.length > 0 && (now - lastCacheTime < 4000)) {
               return unifiedCache;
             }
+            if (isFetchingRecords && !force) return unifiedCache;
 
-            const [newRes, oldRes] = await Promise.all([
-              sb.from('tenant_images').select('*').order('id', { ascending: false }),
-              sb.from('bookings').select('id, customer_name, phone_number, date, period, identity_image_url').order('id', { ascending: false }).limit(300)
-            ]);
+            isFetchingRecords = true;
+            try {
+              const [newRes, oldRes] = await Promise.all([
+                sb.from('tenant_images').select('*').order('id', { ascending: false }),
+                sb.from('bookings').select('id, customer_name, phone_number, date, period, identity_image_url').order('id', { ascending: false }).limit(300)
+              ]);
 
-            const combined = [];
+              const combined = [];
 
-            if (newRes.data) {
-              newRes.data.forEach(r => {
-                combined.push({
-                  source: 'new',
-                  customer_name: (r.customer_name || '').trim(),
-                  phone_number: (r.phone_number || '').trim(),
-                  booking_date: (r.booking_date || '').trim(),
-                  period: (r.period || '').trim(),
-                  image_url: (r.image_url || '').trim(),
-                  other_document_url: (r.other_document_url || '').trim()
+              if (newRes.data) {
+                newRes.data.forEach(r => {
+                  combined.push({
+                    source: 'new',
+                    customer_name: (r.customer_name || '').trim(),
+                    phone_number: (r.phone_number || '').trim(),
+                    booking_date: (r.booking_date || '').trim(),
+                    period: (r.period || '').trim(),
+                    image_url: (r.image_url || '').trim(),
+                    other_document_url: (r.other_document_url || '').trim()
+                  });
                 });
-              });
-            }
+              }
 
-            if (oldRes.data) {
-              oldRes.data.forEach(b => {
-                let formattedDate = '';
-                if (b.date && /^\d{4}-\d{2}-\d{2}/.test(b.date)) {
-                  const parts = b.date.slice(0, 10).split('-');
-                  formattedDate = `${parts[2]}-${parts[1]}-${parts[0]}`;
-                }
-                combined.push({
-                  source: 'old',
-                  customer_name: (b.customer_name || '').trim(),
-                  phone_number: (b.phone_number || '').trim(),
-                  booking_date: formattedDate,
-                  period: (b.period || '').trim(),
-                  image_url: (b.identity_image_url || '').trim(),
-                  other_document_url: ''
+              if (oldRes.data) {
+                oldRes.data.forEach(b => {
+                  let formattedDate = '';
+                  if (b.date && /^\d{4}-\d{2}-\d{2}/.test(b.date)) {
+                    const parts = b.date.slice(0, 10).split('-');
+                    formattedDate = `${parts[2]}-${parts[1]}-${parts[0]}`;
+                  }
+                  combined.push({
+                    source: 'old',
+                    customer_name: (b.customer_name || '').trim(),
+                    phone_number: (b.phone_number || '').trim(),
+                    booking_date: formattedDate,
+                    period: (b.period || '').trim(),
+                    image_url: (b.identity_image_url || '').trim(),
+                    other_document_url: ''
+                  });
                 });
-              });
-            }
+              }
 
-            unifiedCache = combined;
-            lastCacheTime = now;
+              unifiedCache = combined;
+              lastCacheTime = Date.now();
+            } finally {
+              isFetchingRecords = false;
+            }
             return unifiedCache;
           }
-          getUnifiedRecords(true);
+
+          // تحميل فوري عند فتح الصفحة ثم تشغيل حقن الصور فور وصولها
+          getUnifiedRecords(true).then(() => enhanceCustomerSearchPage());
 
           function extractDatesFromText(text) {
             const months = {
@@ -674,6 +681,7 @@
               const phoneMatch = cardText.match(/(\+?\d[\d\s-]{5,})/);
               const phoneNum = phoneMatch ? phoneMatch[1].replace(/\s+/g, '') : '';
 
+              // شارة VIP
               if (!card.querySelector('.vip-search-badge')) {
                 const vipInfo = findVipRecord(customerName, phoneNum);
                 if (vipInfo) {
@@ -685,32 +693,33 @@
                 }
               }
 
-              if (card.querySelector('.customer-search-docs') || !records || records.length === 0) return;
+              // عرض المستمسكات والصور
+              if (!card.querySelector('.customer-search-docs') && records && records.length > 0) {
+                const cardDates = extractDatesFromText(cardText);
 
-              const cardDates = extractDatesFromText(cardText);
+                const matched = records.filter(r => {
+                  const hasImg = (r.image_url && r.image_url.startsWith('http')) || (r.other_document_url && r.other_document_url.startsWith('http'));
+                  if (!hasImg) return false;
+                  const nameOk = customerName && r.customer_name && (r.customer_name.includes(customerName) || customerName.includes(r.customer_name));
+                  const phoneOk = phoneNum && r.phone_number && (r.phone_number.replace(/\s+/g, '').includes(phoneNum) || phoneNum.includes(r.phone_number.replace(/\s+/g, '')));
+                  const dateOk = r.booking_date && cardDates.includes(r.booking_date);
+                  return nameOk || phoneOk || dateOk;
+                });
 
-              const matched = records.filter(r => {
-                const hasImg = (r.image_url && r.image_url.startsWith('http')) || (r.other_document_url && r.other_document_url.startsWith('http'));
-                if (!hasImg) return false;
-                const nameOk = customerName && r.customer_name && (r.customer_name.includes(customerName) || customerName.includes(r.customer_name));
-                const phoneOk = phoneNum && r.phone_number && (r.phone_number.replace(/\s+/g, '').includes(phoneNum) || phoneNum.includes(r.phone_number.replace(/\s+/g, '')));
-                const dateOk = r.booking_date && cardDates.includes(r.booking_date);
-                return nameOk || phoneOk || dateOk;
-              });
+                const docs = [];
+                matched.forEach(rec => {
+                  if (rec.image_url && rec.image_url.startsWith('http') && !docs.some(d => d.url === rec.image_url)) {
+                    docs.push({ label: '📷 صورة الهوية', url: rec.image_url });
+                  }
+                  if (rec.other_document_url && rec.other_document_url.startsWith('http') && !docs.some(d => d.url === rec.other_document_url)) {
+                    docs.push({ label: '📄 مستمسك آخر', url: rec.other_document_url });
+                  }
+                });
 
-              const docs = [];
-              matched.forEach(rec => {
-                if (rec.image_url && rec.image_url.startsWith('http') && !docs.some(d => d.url === rec.image_url)) {
-                  docs.push({ label: '📷 صورة الهوية', url: rec.image_url });
+                if (docs.length > 0) {
+                  const docsBar = buildDocsBarElement(docs, customerName);
+                  card.insertBefore(docsBar, card.children[1] || card.firstChild);
                 }
-                if (rec.other_document_url && rec.other_document_url.startsWith('http') && !docs.some(d => d.url === rec.other_document_url)) {
-                  docs.push({ label: '📄 مستمسك آخر', url: rec.other_document_url });
-                }
-              });
-
-              if (docs.length > 0) {
-                const docsBar = buildDocsBarElement(docs, customerName);
-                card.insertBefore(docsBar, card.children[1] || card.firstChild);
               }
             });
 
@@ -1086,7 +1095,7 @@
           setInterval(() => {
             injectTopNavButtons();
             enhanceCustomerSearchPage();
-          }, 1200);
+          }, 900);
         }
       })();
     </script>
