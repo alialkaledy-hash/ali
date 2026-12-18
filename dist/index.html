@@ -18,15 +18,31 @@
       (function() {
         const sbScript = document.createElement('script');
         sbScript.src = 'https://cdn.' + 'jsdelivr.net/npm/@supabase/supabase-js@2';
-        sbScript.onload = initSeparateImageTable;
+        sbScript.onload = initMultiImageTable;
         document.head.appendChild(sbScript);
 
-        function initSeparateImageTable() {
+        function initMultiImageTable() {
           const SUPABASE_URL = 'https://' + 'wwxgsadsyflbvxktzcbw' + '.supabase.co';
           const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind3eGdzYWRzeWZsYnZ4a3R6Y2J3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwOTAsImV4cCI6MjA5MjQ1NzA5MH0.7y-bJMnNFAYxHVPDDHY_dmhXld_MuU6ZyJDkXGuggwE';
           const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-          let currentUploadedUrl = null;
+          let currentImagesList = [];
+
+          // تحليل النص المخزن في image_url سواء كان رابطاً واحداً أو مصفوفة روابط
+          function parseUrls(raw) {
+            if (!raw) return [];
+            if (Array.isArray(raw)) return raw;
+            const trimmed = String(raw).trim();
+            if (trimmed.startsWith('[')) {
+              try {
+                const parsed = JSON.parse(trimmed);
+                return Array.isArray(parsed) ? parsed : [];
+              } catch (e) {
+                return [];
+              }
+            }
+            return trimmed ? [trimmed] : [];
+          }
 
           function findFullModal(btn) {
             let el = btn.parentElement;
@@ -45,7 +61,7 @@
             const txt = (modal.innerText || '') + ' ' + (document.body.innerText || '');
 
             let dateStr = '';
-            const m = txt.match(/(?:حجز جديد|تعديل الحجز)\s*[-–]\s*(\d{2}-\d{2}-\d{4})/) || txt.match(/(\d{2}-\d{2}-\d{4})/);
+            const m = txt.match(/(?:حجز جديد|تعديل الحجز)\s*[-–]\s*(\d{2})-(\d{2})-(\d{4})/) || txt.match(/(\d{2})-(\d{2})-(\d{4})/);
             if (m) dateStr = m[1];
 
             let period = '';
@@ -56,9 +72,8 @@
             return { customer_name: name, phone_number: phone, booking_date: dateStr, period: period };
           }
 
-          // جلب الصورة من الجدول الجديد tenant_images
-          async function fetchSavedImage(info) {
-            // 1. البحث بالتاريخ + الفترة
+          // جلب سجل الصور من جدول tenant_images
+          async function fetchSavedRecord(info) {
             if (info.booking_date && info.period) {
               const { data } = await sb.from('tenant_images')
                 .select('*')
@@ -68,7 +83,6 @@
                 .limit(1);
               if (data && data.length > 0) return data[0];
             }
-            // 2. البحث باسم المستأجر
             if (info.customer_name) {
               const { data } = await sb.from('tenant_images')
                 .select('*')
@@ -80,42 +94,84 @@
             return null;
           }
 
-          // حفظ أو تحديث الصورة في الجدول الجديد tenant_images
-          async function saveToImagesTable(info, imageUrl, statusText) {
-            if (!imageUrl) return;
-            const existing = await fetchSavedImage(info);
+          // حفظ قائمة الصور المحدثة في جدول tenant_images
+          async function saveImagesListToTable(info, urlsArray, statusText) {
+            const serialized = JSON.stringify(urlsArray);
+            const existing = await fetchSavedRecord(info);
 
             if (existing && existing.id) {
               const { error } = await sb.from('tenant_images')
                 .update({
-                  image_url: imageUrl,
+                  image_url: serialized,
                   customer_name: info.customer_name || existing.customer_name,
                   phone_number: info.phone_number || existing.phone_number
                 })
                 .eq('id', existing.id);
 
               if (!error && statusText) {
-                statusText.innerText = '✅ تم تحديث الصورة وحفظها في الجدول المستقل!';
+                statusText.innerText = urlsArray.length > 0
+                  ? `✅ محفوظ (${urlsArray.length} صور)`
+                  : 'تم حذف جميع الصور';
                 statusText.style.color = '#2e7d32';
               }
-            } else {
+            } else if (urlsArray.length > 0) {
               const { error } = await sb.from('tenant_images')
                 .insert([{
                   customer_name: info.customer_name,
                   phone_number: info.phone_number,
                   booking_date: info.booking_date,
                   period: info.period,
-                  image_url: imageUrl
+                  image_url: serialized
                 }]);
 
               if (!error && statusText) {
-                statusText.innerText = '✅ تم حفظ الصورة بنجاح في جدول الصور!';
+                statusText.innerText = `✅ تم حفظ (${urlsArray.length} صور) بنجاح!`;
                 statusText.style.color = '#2e7d32';
               } else if (error && statusText) {
                 statusText.innerText = '❌ خطأ حفظ: ' + error.message;
                 statusText.style.color = '#dc2626';
               }
             }
+          }
+
+          // رسم معرض الصور المصغرة مع زر حذف لكل صورة
+          function renderGallery(galleryEl, statusText, modal) {
+            galleryEl.innerHTML = '';
+            currentImagesList.forEach((url, index) => {
+              const item = document.createElement('div');
+              item.style.cssText = 'position: relative; display: inline-block; width: 85px; height: 85px; border-radius: 8px; overflow: hidden; border: 1.5px solid #2e7d32; background: #fff; box-shadow: 0 2px 5px rgba(0,0,0,0.1);';
+
+              const link = document.createElement('a');
+              link.href = url;
+              link.target = '_blank';
+              link.title = 'اضغط لفتح الصورة بحجم كامل';
+
+              const img = document.createElement('img');
+              img.src = url;
+              img.alt = 'صورة ' + (index + 1);
+              img.style.cssText = 'width: 100%; height: 100%; object-fit: cover; display: block;';
+              link.appendChild(img);
+
+              const delBtn = document.createElement('button');
+              delBtn.type = 'button';
+              delBtn.innerText = '×';
+              delBtn.title = 'حذف هذه الصورة';
+              delBtn.style.cssText = 'position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%; background: rgba(220, 38, 38, 0.9); color: white; border: none; font-weight: bold; font-size: 15px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0;';
+
+              delBtn.addEventListener('click', async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!confirm('هل تريد حذف هذه الصورة؟')) return;
+                currentImagesList.splice(index, 1);
+                renderGallery(galleryEl, statusText, modal);
+                const info = getModalInfo(modal);
+                await saveImagesListToTable(info, currentImagesList, statusText);
+              });
+
+              item.appendChild(link);
+              item.appendChild(delBtn);
+              galleryEl.appendChild(item);
+            });
           }
 
           const observer = new MutationObserver(() => {
@@ -130,7 +186,7 @@
             const modal = findFullModal(actionBtn);
             if (!modal || modal.querySelector('#tenant-photo-box')) return;
 
-            currentUploadedUrl = null;
+            currentImagesList = [];
 
             const box = document.createElement('div');
             box.id = 'tenant-photo-box';
@@ -150,16 +206,12 @@
                   align-items: center;
                   gap: 6px;
                 ">
-                  📷 إرفاق / تغيير صورة المستأجر
+                  📷 إضافة صور للمستأجر (متعدد)
                 </label>
                 <span id="tenant-img-status" style="font-size: 13px; color: #555;">جاري التحقق...</span>
               </div>
-              <input type="file" id="tenant-img-file" accept="image/*" style="display: none;" />
-              <div style="margin-top: 8px;">
-                <a id="tenant-img-link" href="#" target="_blank" title="اضغط لفتح الصورة بحجم كامل">
-                  <img id="tenant-img-preview" src="" alt="صورة المستأجر" style="display: none; max-height: 150px; max-width: 100%; border-radius: 8px; margin: 0 auto; border: 1px solid #ccc;" />
-                </a>
-              </div>
+              <input type="file" id="tenant-img-file" accept="image/*" multiple style="display: none;" />
+              <div id="tenant-img-gallery" style="margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;"></div>
             `;
 
             const btnBar = actionBtn.parentElement;
@@ -167,65 +219,66 @@
 
             const fileInput = box.querySelector('#tenant-img-file');
             const statusText = box.querySelector('#tenant-img-status');
-            const previewImg = box.querySelector('#tenant-img-preview');
-            const previewLink = box.querySelector('#tenant-img-link');
+            const galleryEl = box.querySelector('#tenant-img-gallery');
 
-            // استرجاع الصورة المحفوظة عند فتح النافذة
+            // استرجاع الصور المحفوظة عند فتح النافذة
             setTimeout(async () => {
               const info = getModalInfo(modal);
-              const saved = await fetchSavedImage(info);
+              const saved = await fetchSavedRecord(info);
               if (saved && saved.image_url) {
-                currentUploadedUrl = saved.image_url;
-                previewImg.src = currentUploadedUrl;
-                previewLink.href = currentUploadedUrl;
-                previewImg.style.display = 'block';
-                statusText.innerText = '✅ صورة المستأجر محفوظة (اضغط عليها للتكبير)';
-                statusText.style.color = '#2e7d32';
-              } else {
-                statusText.innerText = 'لم يتم إرفاق صورة بعد';
+                currentImagesList = parseUrls(saved.image_url);
+                renderGallery(galleryEl, statusText, modal);
+                if (currentImagesList.length > 0) {
+                  statusText.innerText = `✅ محفوظ (${currentImagesList.length} صور) - اضغط على الصورة للتكبير`;
+                  statusText.style.color = '#2e7d32';
+                  return;
+                }
               }
+              statusText.innerText = 'لم يتم إرفاق صور بعد';
             }, 300);
 
-            // رفع وحفظ الصورة فوراً عند اختيارها
+            // رفع صورة أو عدة صور دفعة واحدة
             fileInput.addEventListener('change', async (e) => {
-              const file = e.target.files[0];
-              if (!file) return;
+              const files = Array.from(e.target.files || []);
+              if (files.length === 0) return;
 
-              statusText.innerText = '⏳ جاري رفع الصورة...';
+              statusText.innerText = `⏳ جاري رفع ${files.length} صورة...`;
               statusText.style.color = '#d97706';
 
               try {
-                const ext = file.name.split('.').pop();
-                const fileName = `tenant_${Date.now()}.${ext}`;
+                for (let i = 0; i < files.length; i++) {
+                  const file = files[i];
+                  const ext = file.name.split('.').pop();
+                  const fileName = `tenant_${Date.now()}_${i}.${ext}`;
 
-                const { error } = await sb.storage
-                  .from('farm-images')
-                  .upload(fileName, file);
+                  const { error } = await sb.storage
+                    .from('farm-images')
+                    .upload(fileName, file);
 
-                if (error) throw error;
+                  if (error) throw error;
 
-                const { data } = sb.storage
-                  .from('farm-images')
-                  .getPublicUrl(fileName);
+                  const { data } = sb.storage
+                    .from('farm-images')
+                    .getPublicUrl(fileName);
 
-                currentUploadedUrl = data.publicUrl;
-                previewImg.src = currentUploadedUrl;
-                previewLink.href = currentUploadedUrl;
-                previewImg.style.display = 'block';
+                  currentImagesList.push(data.publicUrl);
+                }
 
+                renderGallery(galleryEl, statusText, modal);
                 const info = getModalInfo(modal);
-                await saveToImagesTable(info, currentUploadedUrl, statusText);
+                await saveImagesListToTable(info, currentImagesList, statusText);
+                fileInput.value = '';
               } catch (err) {
                 statusText.innerText = '❌ خطأ: ' + err.message;
                 statusText.style.color = '#dc2626';
               }
             });
 
-            // تحديث الاسم والهاتف في جدول الصور عند الضغط على حفظ أو تحديث
+            // تحديث بيانات المستأجر في الجدول عند الضغط على حفظ أو تحديث
             actionBtn.addEventListener('pointerdown', () => {
-              if (currentUploadedUrl) {
+              if (currentImagesList.length > 0) {
                 const info = getModalInfo(modal);
-                saveToImagesTable(info, currentUploadedUrl, null);
+                saveImagesListToTable(info, currentImagesList, null);
               }
             });
           });
