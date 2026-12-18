@@ -13,5 +13,56 @@
   </head>
   <body>
     <div id="root"></div>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<div style="position: fixed; bottom: 20px; left: 20px; z-index: 9999; font-family: sans-serif;">
+  <label for="farm-img-input" id="farm-upload-btn" style="
+    background-color: #2e7d32;
+    color: white;
+    padding: 12px 20px;
+    border-radius: 50px;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+    font-weight: bold;
+    display: inline-block;
+  ">
+    📷 إضافة صورة
+  </label>
+  <input type="file" id="farm-img-input" accept="image/*" style="display: none;" />
+</div>
+
+<script>
+  const SUPABASE_URL = 'https://' + 'wwxgsadsyflbvxktzcbw' + '.supabase.co';
+  const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind3eGdzYWRzeWZsYnZ4a3R6Y2J3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwOTAsImV4cCI6MjA5MjQ1NzA5MH0.7y-bJMnNFAYxHVPDDHY_dmhXld_MuU6ZyJDkXGuggwE';
+  const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+  document.getElementById('farm-img-input').addEventListener('change', async function(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    const btn = document.getElementById('farm-upload-btn');
+    btn.innerText = '⏳ جاري الرفع...';
+
+    try {
+      const fileExt = file.name.split('.').pop();
+      const fileName = `${Date.now()}.${fileExt}`;
+
+      const { error } = await supabaseClient.storage
+        .from('farm-images')
+        .upload(fileName, file);
+
+      if (error) throw error;
+
+      const { data } = supabaseClient.storage
+        .from('farm-images')
+        .getPublicUrl(fileName);
+
+      alert('تم رفع الصورة بنجاح!\nرابط الصورة:\n' + data.publicUrl);
+    } catch (err) {
+      alert('خطأ في الرفع: ' + err.message);
+    } finally {
+      btn.innerText = '📷 إضافة صورة';
+    }
+  });
+</script>
   </body>
 </html>
