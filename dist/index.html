@@ -27,8 +27,9 @@
           const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
           let currentUploadedUrl = null;
+          let lastSavedBookingInfo = null;
 
-          // استخراج التاريخ والفترة والاسم من النافذة المفتوحة
+          // استخراج التاريخ والفترة والاسم من النافذة
           function getModalBookingInfo(modal) {
             const textInputs = Array.from(modal.querySelectorAll('input:not([type="file"])'));
             const customerName = textInputs[0] ? textInputs[0].value.trim() : '';
@@ -48,10 +49,10 @@
             return { customer_name: customerName, date: dateStr, period: periodVal };
           }
 
-          // جلب الصورة المحفوظة عند فتح الحجز (جديد أو تعديل)
+          // جلب الصورة المحفوظة وعرضها
           async function loadExistingImage(modal, previewImg, previewLink, statusText) {
             const info = getModalBookingInfo(modal);
-            if (!info.date) return;
+            if (!info.date) return false;
 
             let query = sb.from('bookings')
               .select('id, identity_image_url')
@@ -60,7 +61,11 @@
 
             if (info.period) query = query.eq('period', info.period);
 
-            const { data } = await query.order('updated_at', { ascending: false }).limit(1);
+            const { data, error } = await query.order('updated_at', { ascending: false }).limit(1);
+            if (error) {
+              console.error('Load image error:', error);
+              return false;
+            }
             if (data && data.length > 0 && data[0].identity_image_url) {
               currentUploadedUrl = data[0].identity_image_url;
               previewImg.src = currentUploadedUrl;
@@ -68,29 +73,51 @@
               previewImg.style.display = 'block';
               statusText.innerText = '✅ صورة المستأجر محفوظة (اضغط على الصورة للتكبير)';
               statusText.style.color = '#2e7d32';
+              return true;
             }
+            return false;
           }
 
-          // حفظ رابط الصورة في جدول bookings عند الضغط على حفظ أو تحديث
-          async function linkImageToBooking(info, imageUrl) {
-            if (!imageUrl || !info.date) return;
-            for (const delay of [800, 2000, 3500]) {
-              await new Promise(r => setTimeout(r, delay));
-              let query = sb.from('bookings').select('id').eq('date', info.date);
-              if (info.period) query = query.eq('period', info.period);
-              if (info.customer_name) query = query.eq('customer_name', info.customer_name);
+          // دالة تثبيت الصورة في قاعدة البيانات
+          async function saveImageToDB(info, imageUrl, statusText) {
+            if (!imageUrl || !info || !info.date) return false;
+            
+            let query = sb.from('bookings').select('id').eq('date', info.date);
+            if (info.period) query = query.eq('period', info.period);
 
-              const { data } = await query.order('updated_at', { ascending: false }).limit(1);
-              if (data && data.length > 0) {
-                await sb.from('bookings')
-                  .update({ identity_image_url: imageUrl })
-                  .eq('id', data[0].id);
-                break;
+            const { data, error: fetchErr } = await query.order('updated_at', { ascending: false }).limit(1);
+            if (fetchErr || !data || data.length === 0) return false;
+
+            const { error: updateErr } = await sb.from('bookings')
+              .update({ identity_image_url: imageUrl })
+              .eq('id', data[0].id);
+
+            if (updateErr) {
+              if (statusText) {
+                statusText.innerText = '❌ خطأ حفظ في الجدول: ' + updateErr.message;
+                statusText.style.color = '#dc2626';
               }
+              return false;
             }
+            return true;
           }
 
-          // مراقبة ظهور نافذة الحجز أو التعديل (حفظ أو تحديث)
+          // مراقبة طلبات الشبكة: بمجرد أن يحفظ التطبيق الحجز، نربط الصورة به فوراً!
+          const origFetch = window.fetch;
+          window.fetch = async function(...args) {
+            const response = await origFetch.apply(this, args);
+            try {
+              const url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
+              if (url.includes('/rest/v1/bookings') && currentUploadedUrl && lastSavedBookingInfo) {
+                setTimeout(() => {
+                  saveImageToDB(lastSavedBookingInfo, currentUploadedUrl, null);
+                }, 600);
+              }
+            } catch (e) {}
+            return response;
+          };
+
+          // مراقبة ظهور نافذة الحجز أو التعديل
           const observer = new MutationObserver(() => {
             const buttons = Array.from(document.querySelectorAll('button'));
             const actionBtn = buttons.find(b => {
@@ -104,6 +131,7 @@
             if (!modal || modal.querySelector('#tenant-photo-box')) return;
 
             currentUploadedUrl = null;
+            lastSavedBookingInfo = getModalBookingInfo(modal);
 
             const box = document.createElement('div');
             box.id = 'tenant-photo-box';
@@ -125,7 +153,7 @@
                 ">
                   📷 إرفاق / تغيير صورة المستأجر
                 </label>
-                <span id="tenant-img-status" style="font-size: 13px; color: #555;">جاري التحقق من الصورة...</span>
+                <span id="tenant-img-status" style="font-size: 13px; color: #555;">جاري التحقق...</span>
               </div>
               <input type="file" id="tenant-img-file" accept="image/*" style="display: none;" />
               <div style="margin-top: 8px;">
@@ -143,15 +171,15 @@
             const previewImg = box.querySelector('#tenant-img-preview');
             const previewLink = box.querySelector('#tenant-img-link');
 
-            // التحقق من وجود صورة محفوظة مسبقاً وعرضها فوراً
+            // جلب الصورة المحفوظة إن وجدت
             setTimeout(async () => {
-              await loadExistingImage(modal, previewImg, previewLink, statusText);
-              if (!currentUploadedUrl) {
+              const found = await loadExistingImage(modal, previewImg, previewLink, statusText);
+              if (!found && !currentUploadedUrl) {
                 statusText.innerText = 'لم يتم إرفاق صورة بعد';
               }
-            }, 300);
+            }, 350);
 
-            // رفع الصورة عند اختيارها
+            // رفع الصورة عند اختيارها وحفظها مباشرة إذا كان الحجز موجوداً
             fileInput.addEventListener('change', async (e) => {
               const file = e.target.files[0];
               if (!file) return;
@@ -174,26 +202,34 @@
                   .getPublicUrl(fileName);
 
                 currentUploadedUrl = data.publicUrl;
+                lastSavedBookingInfo = getModalBookingInfo(modal);
                 previewImg.src = currentUploadedUrl;
                 previewLink.href = currentUploadedUrl;
                 previewImg.style.display = 'block';
-                statusText.innerText = '✅ تم الرفع! اضغط على (' + actionBtn.innerText.trim() + ') لتثبيتها';
-                statusText.style.color = '#2e7d32';
+
+                // محاولة الحفظ المباشر فوراً (تنجح فوراً في نافذة التعديل!)
+                const savedNow = await saveImageToDB(lastSavedBookingInfo, currentUploadedUrl, statusText);
+                if (savedNow) {
+                  statusText.innerText = '✅ تم رفع وحفظ الصورة بنجاح!';
+                  statusText.style.color = '#2e7d32';
+                } else {
+                  statusText.innerText = '✅ تم الرفع! اضغط (' + actionBtn.innerText.trim() + ') لإكمال الحفظ';
+                  statusText.style.color = '#2e7d32';
+                }
               } catch (err) {
                 statusText.innerText = '❌ فشل الرفع: ' + err.message;
                 statusText.style.color = '#dc2626';
               }
             });
 
-            // تثبيت الصورة في الجدول عند الضغط على حفظ أو تحديث
-            const saveHandler = () => {
+            // تأكيد الحفظ عند الضغط على الزر
+            actionBtn.addEventListener('pointerdown', () => {
+              lastSavedBookingInfo = getModalBookingInfo(modal);
               if (currentUploadedUrl) {
-                const info = getModalBookingInfo(modal);
-                linkImageToBooking(info, currentUploadedUrl);
+                setTimeout(() => saveImageToDB(lastSavedBookingInfo, currentUploadedUrl, null), 1000);
+                setTimeout(() => saveImageToDB(lastSavedBookingInfo, currentUploadedUrl, null), 2500);
               }
-            };
-            actionBtn.addEventListener('pointerdown', saveHandler);
-            actionBtn.addEventListener('click', saveHandler);
+            });
           });
 
           observer.observe(document.body, { childList: true, subtree: true });
