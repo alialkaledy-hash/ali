@@ -43,19 +43,27 @@
           let unifiedCache = [];
           let lastCacheTime = 0;
           let debtsListCache = [];
+          let currentFilteredDebts = [];
+          let vipCustomersCache = [];
+          let allBookingsStats = [];
 
           function formatIQD(num) {
             return Number(num || 0).toLocaleString('en-US') + ' د.ع.';
           }
 
-          async function fetchCustomerDebts() {
+          // ==========================================
+          // جلب وتحليل بيانات الحجوزات لحساب الديون وعملاء VIP
+          // ==========================================
+          async function refreshBookingsAnalytics() {
             const { data, error } = await sb
               .from('bookings')
               .select('id, customer_name, phone_number, date, period, address, total_amount, paid_amount, remaining_amount')
               .order('date', { ascending: false });
 
-            if (error || !data) return [];
+            if (error || !data) return;
+            allBookingsStats = data;
 
+            // 1. حساب الديون
             const debts = data.filter(row => {
               const name = (row.customer_name || '').trim();
               if (!name || name === 'صيانة') return false;
@@ -65,48 +73,303 @@
               row._actualRemaining = actualRemaining;
               return actualRemaining > 0;
             });
-
             debtsListCache = debts;
-            updateDebtsButtonBadge();
-            return debts;
-          }
 
-          function updateDebtsButtonBadge() {
-            const badge = document.getElementById('debts-nav-badge');
-            if (!badge) return;
-            const count = debtsListCache.length;
-            badge.innerText = count;
-            badge.style.display = count > 0 ? 'inline-flex' : 'none';
-          }
+            // 2. تجميع وحساب عملاء VIP (من حجز مرتين أو أكثر)
+            const map = new Map();
+            data.forEach(row => {
+              const name = (row.customer_name || '').trim();
+              const phone = (row.phone_number || '').replace(/\s+/g, '');
+              if (!name || name === 'صيانة') return;
 
-          // ==========================================
-          // 0. زر ونافذة (الديون - المبالغ المتبقية بذمة العملاء)
-          // ==========================================
-          function injectDebtsNavButton() {
-            if (document.getElementById('farm-debts-nav-btn')) return;
-
-            const navButtons = Array.from(document.querySelectorAll('button, a'));
-            const refBtn = navButtons.find(b => {
-              const t = b.innerText ? b.innerText.trim() : '';
-              return t.includes('الملاحظات') || t.includes('أجور العمال') || t.includes('الحسابات');
+              const key = phone.length >= 7 ? phone : name;
+              if (!map.has(key)) {
+                map.set(key, {
+                  customer_name: name,
+                  phone_number: row.phone_number || '',
+                  visits: 0,
+                  total_paid: 0,
+                  last_date: row.date || '-'
+                });
+              }
+              const entry = map.get(key);
+              entry.visits += 1;
+              entry.total_paid += Number(row.paid_amount || 0);
+              if (name.length > entry.customer_name.length) entry.customer_name = name;
+              if (!entry.phone_number && row.phone_number) entry.phone_number = row.phone_number;
+              if (row.date && (entry.last_date === '-' || row.date > entry.last_date)) {
+                entry.last_date = row.date;
+              }
             });
 
-            if (!refBtn || !refBtn.parentElement) return;
+            vipCustomersCache = Array.from(map.values())
+              .filter(c => c.visits >= 2)
+              .sort((a, b) => b.visits - a.visits);
 
-            const debtsBtn = document.createElement('button');
-            debtsBtn.id = 'farm-debts-nav-btn';
-            debtsBtn.type = 'button';
-            debtsBtn.style.cssText = 'display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 8px; border: 1.5px solid #dc2626; background: #fef2f2; color: #b91c1c; font-weight: bold; font-size: 14px; cursor: pointer; font-family: inherit; transition: all 0.2s;';
-            debtsBtn.innerHTML = `
-              <span>💰 الديون</span>
-              <span id="debts-nav-badge" style="display: none; background: #dc2626; color: white; font-size: 12px; font-weight: bold; padding: 1px 7px; border-radius: 999px; align-items: center; justify-content: center;">0</span>
-            `;
-
-            debtsBtn.addEventListener('click', openDebtsModal);
-            refBtn.parentElement.appendChild(debtsBtn);
-            fetchCustomerDebts();
+            updateTopBadges();
           }
 
+          function findVipRecord(name, phone) {
+            const cleanName = (name || '').trim();
+            const cleanPhone = (phone || '').replace(/\s+/g, '');
+            return vipCustomersCache.find(v =>
+              (cleanPhone.length >= 7 && v.phone_number.replace(/\s+/g, '').includes(cleanPhone)) ||
+              (cleanName && v.customer_name && (v.customer_name.includes(cleanName) || cleanName.includes(v.customer_name)))
+            ) || null;
+          }
+
+          function updateTopBadges() {
+            const debtBadge = document.getElementById('debts-nav-badge');
+            if (debtBadge) {
+              debtBadge.innerText = debtsListCache.length;
+              debtBadge.style.display = debtsListCache.length > 0 ? 'inline-flex' : 'none';
+            }
+            const vipBadge = document.getElementById('vip-nav-badge');
+            if (vipBadge) {
+              vipBadge.innerText = vipCustomersCache.length;
+              vipBadge.style.display = vipCustomersCache.length > 0 ? 'inline-flex' : 'none';
+            }
+          }
+
+          // ==========================================
+          // حقن أزرار (🔔 الديون) و (⭐ عملاء VIP) في الشريط العلوي
+          // ==========================================
+          function injectTopNavButtons() {
+            const allElements = Array.from(document.querySelectorAll('button, span, div'));
+            const logoutEl = allElements.find(el =>
+              el.innerText && el.innerText.trim().includes('تسجيل الخروج') && el.tagName === 'BUTTON'
+            );
+
+            let topTargetContainer = null;
+            if (logoutEl && logoutEl.parentElement) {
+              topTargetContainer = logoutEl.parentElement;
+            } else {
+              const welcomeEl = allElements.find(el => el.children.length === 0 && el.innerText && el.innerText.includes('مرحباً'));
+              if (welcomeEl && welcomeEl.parentElement) topTargetContainer = welcomeEl.parentElement;
+            }
+
+            if (!topTargetContainer) return;
+
+            if (!document.getElementById('farm-vip-nav-btn')) {
+              const vipBtn = document.createElement('button');
+              vipBtn.id = 'farm-vip-nav-btn';
+              vipBtn.type = 'button';
+              vipBtn.style.cssText = 'display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 8px; border: 1.5px solid #d97706; background: #fffbeb; color: #b45309; font-weight: bold; font-size: 13px; cursor: pointer; font-family: inherit; margin-right: 8px; box-shadow: 0 2px 5px rgba(217,119,6,0.15); transition: all 0.2s;';
+              vipBtn.innerHTML = `
+                <span>⭐ عملاء VIP</span>
+                <span id="vip-nav-badge" style="display: none; background: #d97706; color: white; font-size: 12px; font-weight: bold; padding: 1px 7px; border-radius: 999px; align-items: center; justify-content: center;">0</span>
+              `;
+              vipBtn.addEventListener('click', openVipModal);
+              topTargetContainer.insertBefore(vipBtn, topTargetContainer.firstChild);
+            }
+
+            if (!document.getElementById('farm-debts-nav-btn')) {
+              const debtsBtn = document.createElement('button');
+              debtsBtn.id = 'farm-debts-nav-btn';
+              debtsBtn.type = 'button';
+              debtsBtn.style.cssText = 'display: inline-flex; align-items: center; gap: 6px; padding: 6px 13px; border-radius: 8px; border: 1.5px solid #dc2626; background: #fef2f2; color: #b91c1c; font-weight: bold; font-size: 13px; cursor: pointer; font-family: inherit; margin-right: 8px; box-shadow: 0 2px 5px rgba(220,38,38,0.15); transition: all 0.2s;';
+              debtsBtn.innerHTML = `
+                <span>🔔 الديون</span>
+                <span id="debts-nav-badge" style="display: none; background: #dc2626; color: white; font-size: 12px; font-weight: bold; padding: 1px 7px; border-radius: 999px; align-items: center; justify-content: center;">0</span>
+              `;
+              debtsBtn.addEventListener('click', openDebtsModal);
+              topTargetContainer.insertBefore(debtsBtn, topTargetContainer.firstChild);
+              refreshBookingsAnalytics();
+            }
+          }
+
+          // ==========================================
+          // نافذة (⭐ عملاء VIP والرسائل الترويجية عبر واتساب)
+          // ==========================================
+          async function openVipModal() {
+            let modalOverlay = document.getElementById('farm-vip-modal-overlay');
+            if (!modalOverlay) {
+              modalOverlay = document.createElement('div');
+              modalOverlay.id = 'farm-vip-modal-overlay';
+              modalOverlay.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 99990; display: flex; align-items: center; justify-content: center; padding: 15px; font-family: inherit;';
+              modalOverlay.innerHTML = `
+                <div style="background: #fff; width: 100%; max-width: 880px; max-height: 90vh; border-radius: 14px; box-shadow: 0 15px 40px rgba(0,0,0,0.3); display: flex; flex-direction: column; overflow: hidden; direction: rtl;">
+                  <div style="padding: 16px 20px; background: linear-gradient(135deg, #b45309, #d97706); color: white; display: flex; align-items: center; justify-content: space-between;">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                      <span style="font-size: 24px;">⭐</span>
+                      <div>
+                        <div style="font-size: 18px; font-weight: bold;">قائمة عملاء VIP (الزبائن الدائمون لمزرعة DeeNoor)</div>
+                        <div style="font-size: 12px; opacity: 0.95;">العملاء الذين ارتادوا المزرعة مرتين أو أكثر مع إرسال عروض ترويجية عبر واتساب</div>
+                      </div>
+                    </div>
+                    <button type="button" id="close-vip-modal" style="background: rgba(255,255,255,0.2); color: white; border: none; width: 32px; height: 32px; border-radius: 8px; font-size: 18px; font-weight: bold; cursor: pointer;">×</button>
+                  </div>
+
+                  <!-- صندوق تخصيص الرسالة الترويجية -->
+                  <div style="padding: 12px 20px; background: #fffbeb; border-bottom: 1px solid #fde68a;">
+                    <div style="font-size: 13px; font-weight: bold; color: #92400e; margin-bottom: 6px;">✍️ نص الرسالة الترويجية / التذكيرية (يمكنك تعديله قبل الإرسال):</div>
+                    <textarea id="vip-promo-template" rows="2" style="width: 100%; box-sizing: border-box; padding: 8px 12px; border: 1.5px solid #fcd34d; border-radius: 8px; font-size: 13px; font-family: inherit; resize: vertical;">مرحباً {الاسم} ⭐، بصفتكم من عملاء VIP المميزين في مزرعة DeeNoor، يسعدنا دعوتكم لقضاء أجمل الأوقات معنا قريباً مع خصم خاص لزبائننا الدائمين! للحجز والاستفسار نحن بخدمتكم دائماً 🌿</textarea>
+                  </div>
+
+                  <div id="vip-list-container" style="padding: 16px 20px; overflow-y: auto; flex: 1;">
+                    <div style="text-align: center; padding: 30px; color: #666;">⏳ جاري تحميل قائمة عملاء VIP...</div>
+                  </div>
+                </div>
+              `;
+              document.body.appendChild(modalOverlay);
+
+              modalOverlay.addEventListener('click', (e) => {
+                if (e.target === modalOverlay || e.target.id === 'close-vip-modal') {
+                  modalOverlay.style.display = 'none';
+                }
+              });
+
+              document.getElementById('vip-promo-template').addEventListener('input', () => {
+                renderVipTable();
+              });
+            }
+
+            modalOverlay.style.display = 'flex';
+            await refreshBookingsAnalytics();
+            renderVipTable();
+          }
+
+          function renderVipTable() {
+            const container = document.getElementById('vip-list-container');
+            const templateEl = document.getElementById('vip-promo-template');
+            const rawTemplate = templateEl ? templateEl.value : '';
+
+            if (vipCustomersCache.length === 0) {
+              container.innerHTML = `
+                <div style="text-align: center; padding: 40px 20px; color: #666; font-size: 15px;">
+                  لا يوجد عملاء بأكثر من حجز واحد حتى الآن. سيظهر هنا تلقائياً كل عميل يحجز مرتين أو أكثر!
+                </div>
+              `;
+              return;
+            }
+
+            let html = `
+              <div style="overflow-x: auto;">
+                <table style="width: 100%; border-collapse: collapse; text-align: right; font-size: 14px;">
+                  <thead>
+                    <tr style="background: #fef3c7; border-bottom: 2px solid #fde68a; color: #78350f;">
+                      <th style="padding: 10px;">العميل المميز</th>
+                      <th style="padding: 10px;">عدد الزيارات</th>
+                      <th style="padding: 10px;">آخر زيارة</th>
+                      <th style="padding: 10px;">إجمالي المدفوع</th>
+                      <th style="padding: 10px;">ترويج وتذكير واتساب</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+            `;
+
+            vipCustomersCache.forEach(vip => {
+              const cleanPhone = (vip.phone_number || '').replace(/\s+/g, '');
+              const waPhone = cleanPhone.startsWith('07') ? '964' + cleanPhone.slice(1) : cleanPhone.replace('+', '');
+              const personalizedMsg = rawTemplate.replace(/\{الاسم\}/g, vip.customer_name);
+              const waUrl = 'https://' + 'wa.me/' + waPhone + '?text=' + encodeURIComponent(personalizedMsg);
+
+              const waBtn = cleanPhone
+                ? `<a href="${waUrl}" target="_blank" style="display: inline-flex; align-items: center; gap: 5px; background: #16a34a; color: white; padding: 6px 12px; border-radius: 7px; text-decoration: none; font-size: 12px; font-weight: bold;">📣 إرسال عرض (${vip.phone_number})</a>`
+                : '<span style="color: #999;">لا يوجد رقم</span>';
+
+              html += `
+                <tr style="border-bottom: 1px solid #fef3c7;">
+                  <td style="padding: 10px; font-weight: bold; color: #111;">
+                    <span style="background: #fef3c7; color: #b45309; border: 1px solid #f59e0b; padding: 2px 7px; border-radius: 6px; font-size: 11px; margin-left: 6px;">⭐ VIP</span>
+                    ${vip.customer_name}
+                  </td>
+                  <td style="padding: 10px; font-weight: bold; color: #b45309;">${vip.visits} مرات</td>
+                  <td style="padding: 10px; color: #4b5563;">${vip.last_date}</td>
+                  <td style="padding: 10px; color: #15803d; font-weight: bold;">${formatIQD(vip.total_paid)}</td>
+                  <td style="padding: 10px;">${waBtn}</td>
+                </tr>
+              `;
+            });
+
+            html += `</tbody></table></div>`;
+            container.innerHTML = html;
+          }
+
+          // ==========================================
+          // طباعة كشف الديون (A4)
+          // ==========================================
+          function printDebtsReport() {
+            const listToPrint = currentFilteredDebts.length > 0 ? currentFilteredDebts : debtsListCache;
+            const totalSum = listToPrint.reduce((acc, item) => acc + (item._actualRemaining || 0), 0);
+            const periodMap = { morning: 'صباحي', evening: 'مسائي', full_day: 'يوم كامل' };
+            const todayStr = new Date().toLocaleDateString('ar-IQ');
+
+            let rowsHtml = '';
+            listToPrint.forEach((item, idx) => {
+              const pLabel = periodMap[item.period] || item.period || '-';
+              rowsHtml += `
+                <tr>
+                  <td>${idx + 1}</td>
+                  <td><strong>${item.customer_name || '-'}</strong></td>
+                  <td>${item.phone_number || '-'}</td>
+                  <td>${item.date || '-'}</td>
+                  <td>${pLabel}</td>
+                  <td>${formatIQD(item.total_amount)}</td>
+                  <td>${formatIQD(item.paid_amount)}</td>
+                  <td style="color: #b91c1c; font-weight: bold;">${formatIQD(item._actualRemaining)}</td>
+                </tr>
+              `;
+            });
+
+            const printWin = window.open('', '_blank', 'width=900,height=700');
+            if (!printWin) {
+              alert('يرجى السماح بفتح النوافذ المنبثقة للطباعة');
+              return;
+            }
+
+            printWin.document.write(`
+              <!doctype html>
+              <html lang="ar" dir="rtl">
+              <head>
+                <meta charset="UTF-8" />
+                <title>كشف الديون - مزرعة DeeNoor</title>
+                <style>
+                  body { font-family: Tahoma, Arial, sans-serif; padding: 25px; color: #111; direction: rtl; }
+                  .header { text-align: center; border-bottom: 2px solid #b91c1c; padding-bottom: 12px; margin-bottom: 20px; }
+                  .header h1 { margin: 0; color: #b91c1c; font-size: 22px; }
+                  .header p { margin: 5px 0 0; color: #555; font-size: 13px; }
+                  .summary { display: flex; justify-content: space-between; background: #fef2f2; border: 1px solid #fecaca; padding: 12px 18px; border-radius: 8px; margin-bottom: 18px; font-weight: bold; }
+                  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+                  th, td { border: 1px solid #ccc; padding: 8px 10px; text-align: right; }
+                  th { background: #f3f4f6; }
+                  @media print { button { display: none; } }
+                </style>
+              </head>
+              <body>
+                <div class="header">
+                  <h1>مزرعة DeeNoor — كشف الديون والمبالغ المتبقية</h1>
+                  <p>تاريخ الطباعة: ${todayStr}</p>
+                </div>
+                <div class="summary">
+                  <span>عدد الحجوزات المدينة: ${listToPrint.length}</span>
+                  <span style="color: #b91c1c;">إجمالي المبالغ المتبقية: ${formatIQD(totalSum)}</span>
+                </div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>اسم العميل</th>
+                      <th>رقم الهاتف</th>
+                      <th>تاريخ الحجز</th>
+                      <th>الفترة</th>
+                      <th>المبلغ الكلي</th>
+                      <th>المدفوع</th>
+                      <th>المتبقي بذمته</th>
+                    </tr>
+                  </thead>
+                  <tbody>${rowsHtml}</tbody>
+                </table>
+                <script>window.onload = function() { window.print(); };<\/script>
+              </body>
+              </html>
+            `);
+            printWin.document.close();
+          }
+
+          // ==========================================
+          // نافذة (🔔 الديون)
+          // ==========================================
           async function openDebtsModal() {
             let modalOverlay = document.getElementById('farm-debts-modal-overlay');
             if (!modalOverlay) {
@@ -114,8 +377,8 @@
               modalOverlay.id = 'farm-debts-modal-overlay';
               modalOverlay.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 99990; display: flex; align-items: center; justify-content: center; padding: 15px; font-family: inherit;';
               modalOverlay.innerHTML = `
-                <div style="background: #fff; width: 100%; max-width: 850px; max-height: 88vh; border-radius: 14px; box-shadow: 0 15px 40px rgba(0,0,0,0.3); display: flex; flex-direction: column; overflow: hidden; direction: rtl;">
-                  <div style="padding: 16px 20px; background: #b91c1c; color: white; display: flex; align-items: center; justify-content: space-between;">
+                <div style="background: #fff; width: 100%; max-width: 900px; max-height: 88vh; border-radius: 14px; box-shadow: 0 15px 40px rgba(0,0,0,0.3); display: flex; flex-direction: column; overflow: hidden; direction: rtl;">
+                  <div style="padding: 16px 20px; background: #b91c1c; color: white; display: flex; align-items: center; justify-content: space-between; gap: 10px;">
                     <div style="display: flex; align-items: center; gap: 10px;">
                       <span style="font-size: 22px;">💰</span>
                       <div>
@@ -123,7 +386,10 @@
                         <div style="font-size: 12px; opacity: 0.9;">أسماء العملاء المطلوبين، المبالغ المتبقية، وتواريخ الحجز</div>
                       </div>
                     </div>
-                    <button type="button" id="close-debts-modal" style="background: rgba(255,255,255,0.2); color: white; border: none; width: 32px; height: 32px; border-radius: 8px; font-size: 18px; font-weight: bold; cursor: pointer;">×</button>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                      <button type="button" id="print-debts-btn" style="background: #fff; color: #b91c1c; border: none; padding: 7px 14px; border-radius: 8px; font-size: 13px; font-weight: bold; cursor: pointer; font-family: inherit;">🖨️ طباعة الكشف</button>
+                      <button type="button" id="close-debts-modal" style="background: rgba(255,255,255,0.2); color: white; border: none; width: 32px; height: 32px; border-radius: 8px; font-size: 18px; font-weight: bold; cursor: pointer;">×</button>
+                    </div>
                   </div>
 
                   <div style="padding: 14px 20px; background: #fef2f2; border-bottom: 1px solid #fecaca; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">
@@ -153,6 +419,8 @@
                 }
               });
 
+              document.getElementById('print-debts-btn').addEventListener('click', printDebtsReport);
+
               document.getElementById('debts-search-input').addEventListener('input', (e) => {
                 renderDebtsTable(debtsListCache, e.target.value);
               });
@@ -160,8 +428,8 @@
 
             modalOverlay.style.display = 'flex';
             document.getElementById('debts-search-input').value = '';
-            const freshDebts = await fetchCustomerDebts();
-            renderDebtsTable(freshDebts, '');
+            await refreshBookingsAnalytics();
+            renderDebtsTable(debtsListCache, '');
           }
 
           function renderDebtsTable(debts, filterText) {
@@ -177,6 +445,8 @@
                   (d.date && d.date.includes(q))
                 )
               : debts;
+
+            currentFilteredDebts = filtered;
 
             const totalDebt = filtered.reduce((acc, item) => acc + (item._actualRemaining || 0), 0);
             sumEl.innerText = formatIQD(totalDebt);
@@ -199,12 +469,12 @@
                   <thead>
                     <tr style="background: #f3f4f6; border-bottom: 2px solid #e5e7eb; color: #374151;">
                       <th style="padding: 10px;">اسم العميل</th>
-                      <th style="padding: 10px;">رقم الهاتف</th>
                       <th style="padding: 10px;">تاريخ الحجز</th>
                       <th style="padding: 10px;">الفترة</th>
                       <th style="padding: 10px;">المبلغ الكلي</th>
                       <th style="padding: 10px;">المدفوع</th>
                       <th style="padding: 10px; color: #dc2626;">المبلغ المتبقي</th>
+                      <th style="padding: 10px;">تذكير واتساب</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -214,20 +484,24 @@
               const pLabel = periodMap[item.period] || item.period || '-';
               const cleanPhone = (item.phone_number || '').replace(/\s+/g, '');
               const waPhone = cleanPhone.startsWith('07') ? '964' + cleanPhone.slice(1) : cleanPhone.replace('+', '');
-              const waUrl = 'https://' + 'wa.me/' + waPhone;
-              const phoneCell = cleanPhone
-                ? `<a href="${waUrl}" target="_blank" title="مراسلة عبر واتساب" style="color: #15803d; text-decoration: none; font-weight: bold;">📱 ${item.phone_number}</a>`
-                : '-';
+              const msgText = `مرحباً ${item.customer_name}، نود تذكيركم بوجود مبلغ متبقٍ قدره (${formatIQD(item._actualRemaining)}) عن حجز مزرعة DeeNoor بتاريخ (${item.date || '-'}) - فترة (${pLabel}). شكراً لتعاونكم.`;
+              const waUrl = 'https://' + 'wa.me/' + waPhone + '?text=' + encodeURIComponent(msgText);
+              const vipInfo = findVipRecord(item.customer_name, item.phone_number);
+              const vipTag = vipInfo ? `<span style="background: #fef3c7; color: #b45309; border: 1px solid #f59e0b; padding: 1px 6px; border-radius: 5px; font-size: 11px; margin-right: 4px;">⭐ VIP</span>` : '';
+
+              const waCell = cleanPhone
+                ? `<a href="${waUrl}" target="_blank" style="display: inline-flex; align-items: center; gap: 4px; background: #16a34a; color: white; padding: 5px 10px; border-radius: 6px; text-decoration: none; font-size: 12px; font-weight: bold;">💬 إرسال (${item.phone_number})</a>`
+                : '<span style="color: #999;">لا يوجد رقم</span>';
 
               html += `
                 <tr style="border-bottom: 1px solid #f1f5f9;">
-                  <td style="padding: 10px; font-weight: bold; color: #111;">${item.customer_name}</td>
-                  <td style="padding: 10px;">${phoneCell}</td>
+                  <td style="padding: 10px; font-weight: bold; color: #111;">${item.customer_name} ${vipTag}</td>
                   <td style="padding: 10px; color: #4b5563;">${item.date || '-'}</td>
                   <td style="padding: 10px;">${pLabel}</td>
                   <td style="padding: 10px;">${formatIQD(item.total_amount)}</td>
                   <td style="padding: 10px; color: #16a34a;">${formatIQD(item.paid_amount)}</td>
                   <td style="padding: 10px; font-weight: bold; color: #dc2626; background: #fef2f2;">${formatIQD(item._actualRemaining)}</td>
+                  <td style="padding: 10px;">${waCell}</td>
                 </tr>
               `;
             });
@@ -371,7 +645,7 @@
           }
 
           // ==========================================
-          // 2. عرض الصور في صفحة (بحث العملاء)
+          // 2. عرض الصور وشارة VIP في صفحة (بحث العملاء)
           // ==========================================
           async function enhanceCustomerSearchPage() {
             const pageText = document.body.innerText || '';
@@ -381,7 +655,6 @@
             if (!searchInput) return;
 
             const records = await getUnifiedRecords();
-            if (!records || records.length === 0) return;
 
             const candidates = Array.from(document.querySelectorAll('div, span, p')).filter(el =>
               el.children.length === 0 &&
@@ -404,10 +677,23 @@
               const customerName = lines[0] || '';
               if (customerName) renderedNames.add(customerName);
 
-              if (card.querySelector('.customer-search-docs')) return;
-
               const phoneMatch = cardText.match(/(\+?\d[\d\s-]{5,})/);
               const phoneNum = phoneMatch ? phoneMatch[1].replace(/\s+/g, '') : '';
+
+              // إضافة شارة VIP الذهبية في صفحة البحث إذا كان العميل زائراً دائماً
+              if (!card.querySelector('.vip-search-badge')) {
+                const vipInfo = findVipRecord(customerName, phoneNum);
+                if (vipInfo) {
+                  const badge = document.createElement('div');
+                  badge.className = 'vip-search-badge';
+                  badge.style.cssText = 'display: inline-flex; align-items: center; gap: 6px; background: linear-gradient(135deg, #fef3c7, #fde68a); color: #92400e; border: 1.5px solid #f59e0b; padding: 4px 10px; border-radius: 8px; font-weight: bold; font-size: 13px; margin: 6px 0;';
+                  badge.innerText = `⭐ عميل VIP مميز (${vipInfo.visits} زيارات للمزرعة)`;
+                  card.insertBefore(badge, card.children[1] || card.firstChild);
+                }
+              }
+
+              if (card.querySelector('.customer-search-docs') || !records || records.length === 0) return;
+
               const cardDates = extractDatesFromText(cardText);
 
               const matched = records.filter(r => {
@@ -443,7 +729,7 @@
               return;
             }
 
-            const newOnlyMatches = records.filter(r => {
+            const newOnlyMatches = (records || []).filter(r => {
               if (r.source !== 'new') return false;
               const hasImg = (r.image_url && r.image_url.startsWith('http')) || (r.other_document_url && r.other_document_url.startsWith('http'));
               if (!hasImg) return false;
@@ -491,7 +777,7 @@
           }
 
           // ==========================================
-          // 3. جزء رفع وعرض الصور في نافذة الحجز والتعديل
+          // 3. جزء رفع وعرض الصور + تنبيه VIP في نافذة الحجز والتعديل
           // ==========================================
           let urlDoc1 = null;
           let urlDoc2 = null;
@@ -619,70 +905,91 @@
             urlDoc1 = null;
             urlDoc2 = null;
 
-            const box = document.createElement('div');
-            box.id = 'tenant-photo-box';
-            box.style.cssText = 'margin: 12px 0; padding: 10px; border: 1.5px dashed #2e7d32; border-radius: 10px; background: #f4fbf5; font-family: inherit; display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; width: 100%; box-sizing: border-box;';
+            const wrapper = document.createElement('div');
+            wrapper.id = 'tenant-photo-box';
+            wrapper.style.cssText = 'margin: 12px 0; width: 100%; box-sizing: border-box; font-family: inherit;';
 
-            box.innerHTML = `
-              <div style="border: 1px solid #cce3d0; border-radius: 8px; padding: 8px; background: #fff; text-align: center;">
-                <label for="tenant-img-file-1" style="
-                  background-color: #2e7d32;
-                  color: white;
-                  padding: 8px 10px;
-                  border-radius: 6px;
-                  cursor: pointer;
-                  font-weight: bold;
-                  font-size: 13px;
-                  display: block;
-                  margin-bottom: 6px;
-                ">
-                  📷 صورة الهوية / المستمسك
-                </label>
-                <input type="file" id="tenant-img-file-1" accept="image/*" style="display: none;" />
-                <div id="tenant-status-1" style="font-size: 12px; color: #666; margin-bottom: 6px;">لا توجد صورة</div>
-                <div id="tenant-wrap-1" style="position: relative; display: none; width: 85px; height: 85px; margin: 0 auto;">
-                  <img id="tenant-prev-1" src="" title="اضغط للتكبير" style="width: 100%; height: 100%; object-fit: cover; border-radius: 6px; border: 1px solid #ccc; cursor: pointer;" />
-                  <button type="button" id="tenant-del-1" title="حذف" style="position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 50%; background: #dc2626; color: white; border: none; font-weight: bold; cursor: pointer; line-height: 1; padding: 0;">×</button>
+            wrapper.innerHTML = `
+              <!-- شارة VIP داخل نافذة الحجز تظهر تلقائياً إذا كان زبوناً دائماً -->
+              <div id="modal-vip-banner" style="display: none; margin-bottom: 8px; padding: 8px 12px; background: linear-gradient(135deg, #fef3c7, #fde68a); border: 1.5px solid #f59e0b; border-radius: 8px; color: #92400e; font-weight: bold; font-size: 13px; text-align: center;"></div>
+
+              <div style="padding: 10px; border: 1.5px dashed #2e7d32; border-radius: 10px; background: #f4fbf5; display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px;">
+                <div style="border: 1px solid #cce3d0; border-radius: 8px; padding: 8px; background: #fff; text-align: center;">
+                  <label for="tenant-img-file-1" style="
+                    background-color: #2e7d32;
+                    color: white;
+                    padding: 8px 10px;
+                    border-radius: 6px;
+                    cursor: pointer;
+                    font-weight: bold;
+                    font-size: 13px;
+                    display: block;
+                    margin-bottom: 6px;
+                  ">
+                    📷 صورة الهوية / المستمسك
+                  </label>
+                  <input type="file" id="tenant-img-file-1" accept="image/*" style="display: none;" />
+                  <div id="tenant-status-1" style="font-size: 12px; color: #666; margin-bottom: 6px;">لا توجد صورة</div>
+                  <div id="tenant-wrap-1" style="position: relative; display: none; width: 85px; height: 85px; margin: 0 auto;">
+                    <img id="tenant-prev-1" src="" title="اضغط للتكبير" style="width: 100%; height: 100%; object-fit: cover; border-radius: 6px; border: 1px solid #ccc; cursor: pointer;" />
+                    <button type="button" id="tenant-del-1" title="حذف" style="position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 50%; background: #dc2626; color: white; border: none; font-weight: bold; cursor: pointer; line-height: 1; padding: 0;">×</button>
+                  </div>
                 </div>
-              </div>
 
-              <div style="border: 1px solid #cce3d0; border-radius: 8px; padding: 8px; background: #fff; text-align: center;">
-                <label for="tenant-img-file-2" style="
-                  background-color: #1565c0;
-                  color: white;
-                  padding: 8px 10px;
-                  border-radius: 6px;
-                  cursor: pointer;
-                  font-weight: bold;
-                  font-size: 13px;
-                  display: block;
-                  margin-bottom: 6px;
-                ">
-                  📄 مستمسك آخر
-                </label>
-                <input type="file" id="tenant-img-file-2" accept="image/*" style="display: none;" />
-                <div id="tenant-status-2" style="font-size: 12px; color: #666; margin-bottom: 6px;">لا توجد صورة</div>
-                <div id="tenant-wrap-2" style="position: relative; display: none; width: 85px; height: 85px; margin: 0 auto;">
-                  <img id="tenant-prev-2" src="" title="اضغط للتكبير" style="width: 100%; height: 100%; object-fit: cover; border-radius: 6px; border: 1px solid #ccc; cursor: pointer;" />
-                  <button type="button" id="tenant-del-2" title="حذف" style="position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 50%; background: #dc2626; color: white; border: none; font-weight: bold; cursor: pointer; line-height: 1; padding: 0;">×</button>
+                <div style="border: 1px solid #cce3d0; border-radius: 8px; padding: 8px; background: #fff; text-align: center;">
+                  <label for="tenant-img-file-2" style="
+                    background-color: #1565c0;
+                    color: white;
+                    padding: 8px 10px;
+                    border-radius: 6px;
+                    cursor: pointer;
+                    font-weight: bold;
+                    font-size: 13px;
+                    display: block;
+                    margin-bottom: 6px;
+                  ">
+                    📄 مستمسك آخر
+                  </label>
+                  <input type="file" id="tenant-img-file-2" accept="image/*" style="display: none;" />
+                  <div id="tenant-status-2" style="font-size: 12px; color: #666; margin-bottom: 6px;">لا توجد صورة</div>
+                  <div id="tenant-wrap-2" style="position: relative; display: none; width: 85px; height: 85px; margin: 0 auto;">
+                    <img id="tenant-prev-2" src="" title="اضغط للتكبير" style="width: 100%; height: 100%; object-fit: cover; border-radius: 6px; border: 1px solid #ccc; cursor: pointer;" />
+                    <button type="button" id="tenant-del-2" title="حذف" style="position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 50%; background: #dc2626; color: white; border: none; font-weight: bold; cursor: pointer; line-height: 1; padding: 0;">×</button>
+                  </div>
                 </div>
               </div>
             `;
 
             const btnBar = actionBtn.parentElement;
-            btnBar.parentElement.insertBefore(box, btnBar);
+            btnBar.parentElement.insertBefore(wrapper, btnBar);
 
-            const file1 = box.querySelector('#tenant-img-file-1');
-            const status1 = box.querySelector('#tenant-status-1');
-            const wrap1 = box.querySelector('#tenant-wrap-1');
-            const prev1 = box.querySelector('#tenant-prev-1');
-            const del1 = box.querySelector('#tenant-del-1');
+            const vipBanner = wrapper.querySelector('#modal-vip-banner');
+            const file1 = wrapper.querySelector('#tenant-img-file-1');
+            const status1 = wrapper.querySelector('#tenant-status-1');
+            const wrap1 = wrapper.querySelector('#tenant-wrap-1');
+            const prev1 = wrapper.querySelector('#tenant-prev-1');
+            const del1 = wrapper.querySelector('#tenant-del-1');
 
-            const file2 = box.querySelector('#tenant-img-file-2');
-            const status2 = box.querySelector('#tenant-status-2');
-            const wrap2 = box.querySelector('#tenant-wrap-2');
-            const prev2 = box.querySelector('#tenant-prev-2');
-            const del2 = box.querySelector('#tenant-del-2');
+            const file2 = wrapper.querySelector('#tenant-img-file-2');
+            const status2 = wrapper.querySelector('#tenant-status-2');
+            const wrap2 = wrapper.querySelector('#tenant-wrap-2');
+            const prev2 = wrapper.querySelector('#tenant-prev-2');
+            const del2 = wrapper.querySelector('#tenant-del-2');
+
+            function checkModalVipStatus() {
+              const info = getModalInfo(modal);
+              const vip = findVipRecord(info.customer_name, info.phone_number);
+              if (vip) {
+                vipBanner.innerText = `⭐ عميل VIP مميز — عدد الزيارات السابقة: ${vip.visits} مرات`;
+                vipBanner.style.display = 'block';
+              } else {
+                vipBanner.style.display = 'none';
+              }
+            }
+
+            // فحص حالة VIP عند فتح النافذة وعند كتابة الاسم أو الهاتف
+            const textInputs = Array.from(modal.querySelectorAll('input:not([type="file"])'));
+            textInputs.forEach(inp => inp.addEventListener('input', checkModalVipStatus));
 
             prev1.addEventListener('click', () => { if (urlDoc1) openImageZoomModal(urlDoc1, '📷 صورة الهوية / المستمسك'); });
             prev2.addEventListener('click', () => { if (urlDoc2) openImageZoomModal(urlDoc2, '📄 مستمسك آخر'); });
@@ -704,6 +1011,7 @@
             }
 
             setTimeout(async () => {
+              checkModalVipStatus();
               const info = getModalInfo(modal);
               const saved = await fetchSavedRecord(info);
               if (saved) {
@@ -762,7 +1070,7 @@
             });
 
             actionBtn.addEventListener('pointerdown', async () => {
-              setTimeout(fetchCustomerDebts, 1200);
+              setTimeout(refreshBookingsAnalytics, 1200);
               const info = getModalInfo(modal);
               const existing = await fetchSavedRecord(info);
               if (existing && existing.id) {
@@ -778,14 +1086,14 @@
           }
 
           const observer = new MutationObserver(() => {
-            injectDebtsNavButton();
+            injectTopNavButtons();
             handleBookingModal();
             enhanceCustomerSearchPage();
           });
 
           observer.observe(document.body, { childList: true, subtree: true });
           setInterval(() => {
-            injectDebtsNavButton();
+            injectTopNavButtons();
             enhanceCustomerSearchPage();
           }, 1200);
         }
