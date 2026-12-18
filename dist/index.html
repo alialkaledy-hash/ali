@@ -42,8 +42,203 @@
 
           let unifiedCache = [];
           let lastCacheTime = 0;
+          let debtsListCache = [];
 
-          // جلب ودمج البيانات من الجدول الجديد (tenant_images) والجدول القديم (bookings)
+          function formatIQD(num) {
+            return Number(num || 0).toLocaleString('en-US') + ' د.ع.';
+          }
+
+          async function fetchCustomerDebts() {
+            const { data, error } = await sb
+              .from('bookings')
+              .select('id, customer_name, phone_number, date, period, address, total_amount, paid_amount, remaining_amount')
+              .order('date', { ascending: false });
+
+            if (error || !data) return [];
+
+            const debts = data.filter(row => {
+              const name = (row.customer_name || '').trim();
+              if (!name || name === 'صيانة') return false;
+              const rem = Number(row.remaining_amount);
+              const calcRem = Number(row.total_amount || 0) - Number(row.paid_amount || 0);
+              const actualRemaining = !isNaN(rem) ? rem : calcRem;
+              row._actualRemaining = actualRemaining;
+              return actualRemaining > 0;
+            });
+
+            debtsListCache = debts;
+            updateDebtsButtonBadge();
+            return debts;
+          }
+
+          function updateDebtsButtonBadge() {
+            const badge = document.getElementById('debts-nav-badge');
+            if (!badge) return;
+            const count = debtsListCache.length;
+            badge.innerText = count;
+            badge.style.display = count > 0 ? 'inline-flex' : 'none';
+          }
+
+          // ==========================================
+          // 0. زر ونافذة (الديون - المبالغ المتبقية بذمة العملاء)
+          // ==========================================
+          function injectDebtsNavButton() {
+            if (document.getElementById('farm-debts-nav-btn')) return;
+
+            const navButtons = Array.from(document.querySelectorAll('button, a'));
+            const refBtn = navButtons.find(b => {
+              const t = b.innerText ? b.innerText.trim() : '';
+              return t.includes('الملاحظات') || t.includes('أجور العمال') || t.includes('الحسابات');
+            });
+
+            if (!refBtn || !refBtn.parentElement) return;
+
+            const debtsBtn = document.createElement('button');
+            debtsBtn.id = 'farm-debts-nav-btn';
+            debtsBtn.type = 'button';
+            debtsBtn.style.cssText = 'display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 8px; border: 1.5px solid #dc2626; background: #fef2f2; color: #b91c1c; font-weight: bold; font-size: 14px; cursor: pointer; font-family: inherit; transition: all 0.2s;';
+            debtsBtn.innerHTML = `
+              <span>💰 الديون</span>
+              <span id="debts-nav-badge" style="display: none; background: #dc2626; color: white; font-size: 12px; font-weight: bold; padding: 1px 7px; border-radius: 999px; align-items: center; justify-content: center;">0</span>
+            `;
+
+            debtsBtn.addEventListener('click', openDebtsModal);
+            refBtn.parentElement.appendChild(debtsBtn);
+            fetchCustomerDebts();
+          }
+
+          async function openDebtsModal() {
+            let modalOverlay = document.getElementById('farm-debts-modal-overlay');
+            if (!modalOverlay) {
+              modalOverlay = document.createElement('div');
+              modalOverlay.id = 'farm-debts-modal-overlay';
+              modalOverlay.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 99990; display: flex; align-items: center; justify-content: center; padding: 15px; font-family: inherit;';
+              modalOverlay.innerHTML = `
+                <div style="background: #fff; width: 100%; max-width: 850px; max-height: 88vh; border-radius: 14px; box-shadow: 0 15px 40px rgba(0,0,0,0.3); display: flex; flex-direction: column; overflow: hidden; direction: rtl;">
+                  <div style="padding: 16px 20px; background: #b91c1c; color: white; display: flex; align-items: center; justify-content: space-between;">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                      <span style="font-size: 22px;">💰</span>
+                      <div>
+                        <div style="font-size: 18px; font-weight: bold;">سجل الديون والمبالغ المتبقية بذمة العملاء</div>
+                        <div style="font-size: 12px; opacity: 0.9;">أسماء العملاء المطلوبين، المبالغ المتبقية، وتواريخ الحجز</div>
+                      </div>
+                    </div>
+                    <button type="button" id="close-debts-modal" style="background: rgba(255,255,255,0.2); color: white; border: none; width: 32px; height: 32px; border-radius: 8px; font-size: 18px; font-weight: bold; cursor: pointer;">×</button>
+                  </div>
+
+                  <div style="padding: 14px 20px; background: #fef2f2; border-bottom: 1px solid #fecaca; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">
+                    <div style="display: flex; gap: 20px; flex-wrap: wrap;">
+                      <div>
+                        <div style="font-size: 12px; color: #7f1d1d;">إجمالي الديون المتبقية</div>
+                        <div id="debts-total-sum" style="font-size: 20px; font-weight: bold; color: #dc2626;">جاري الحساب...</div>
+                      </div>
+                      <div>
+                        <div style="font-size: 12px; color: #7f1d1d;">عدد الحجوزات المدينة</div>
+                        <div id="debts-total-count" style="font-size: 20px; font-weight: bold; color: #111;">0</div>
+                      </div>
+                    </div>
+                    <input type="text" id="debts-search-input" placeholder="🔍 ابحث باسم العميل أو رقم الهاتف أو التاريخ..." style="padding: 8px 14px; border: 1.5px solid #fca5a5; border-radius: 8px; font-size: 14px; min-width: 240px; outline: none; font-family: inherit;" />
+                  </div>
+
+                  <div id="debts-list-container" style="padding: 16px 20px; overflow-y: auto; flex: 1;">
+                    <div style="text-align: center; padding: 30px; color: #666;">⏳ جاري تحميل قائمة الديون...</div>
+                  </div>
+                </div>
+              `;
+              document.body.appendChild(modalOverlay);
+
+              modalOverlay.addEventListener('click', (e) => {
+                if (e.target === modalOverlay || e.target.id === 'close-debts-modal') {
+                  modalOverlay.style.display = 'none';
+                }
+              });
+
+              document.getElementById('debts-search-input').addEventListener('input', (e) => {
+                renderDebtsTable(debtsListCache, e.target.value);
+              });
+            }
+
+            modalOverlay.style.display = 'flex';
+            document.getElementById('debts-search-input').value = '';
+            const freshDebts = await fetchCustomerDebts();
+            renderDebtsTable(freshDebts, '');
+          }
+
+          function renderDebtsTable(debts, filterText) {
+            const container = document.getElementById('debts-list-container');
+            const sumEl = document.getElementById('debts-total-sum');
+            const countEl = document.getElementById('debts-total-count');
+
+            const q = (filterText || '').trim().toLowerCase();
+            const filtered = q
+              ? debts.filter(d =>
+                  (d.customer_name && d.customer_name.toLowerCase().includes(q)) ||
+                  (d.phone_number && d.phone_number.includes(q)) ||
+                  (d.date && d.date.includes(q))
+                )
+              : debts;
+
+            const totalDebt = filtered.reduce((acc, item) => acc + (item._actualRemaining || 0), 0);
+            sumEl.innerText = formatIQD(totalDebt);
+            countEl.innerText = filtered.length;
+
+            if (filtered.length === 0) {
+              container.innerHTML = `
+                <div style="text-align: center; padding: 40px 20px; color: #2e7d32; font-weight: bold; font-size: 16px;">
+                  🎉 لا توجد أي مبالغ متبقية بذمة العملاء حالياً!
+                </div>
+              `;
+              return;
+            }
+
+            const periodMap = { morning: 'صباحي', evening: 'مسائي', full_day: 'يوم كامل' };
+
+            let html = `
+              <div style="overflow-x: auto;">
+                <table style="width: 100%; border-collapse: collapse; text-align: right; font-size: 14px;">
+                  <thead>
+                    <tr style="background: #f3f4f6; border-bottom: 2px solid #e5e7eb; color: #374151;">
+                      <th style="padding: 10px;">اسم العميل</th>
+                      <th style="padding: 10px;">رقم الهاتف</th>
+                      <th style="padding: 10px;">تاريخ الحجز</th>
+                      <th style="padding: 10px;">الفترة</th>
+                      <th style="padding: 10px;">المبلغ الكلي</th>
+                      <th style="padding: 10px;">المدفوع</th>
+                      <th style="padding: 10px; color: #dc2626;">المبلغ المتبقي</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+            `;
+
+            filtered.forEach(item => {
+              const pLabel = periodMap[item.period] || item.period || '-';
+              const cleanPhone = (item.phone_number || '').replace(/\s+/g, '');
+              const waPhone = cleanPhone.startsWith('07') ? '964' + cleanPhone.slice(1) : cleanPhone.replace('+', '');
+              const waUrl = 'https://' + 'wa.me/' + waPhone;
+              const phoneCell = cleanPhone
+                ? `<a href="${waUrl}" target="_blank" title="مراسلة عبر واتساب" style="color: #15803d; text-decoration: none; font-weight: bold;">📱 ${item.phone_number}</a>`
+                : '-';
+
+              html += `
+                <tr style="border-bottom: 1px solid #f1f5f9;">
+                  <td style="padding: 10px; font-weight: bold; color: #111;">${item.customer_name}</td>
+                  <td style="padding: 10px;">${phoneCell}</td>
+                  <td style="padding: 10px; color: #4b5563;">${item.date || '-'}</td>
+                  <td style="padding: 10px;">${pLabel}</td>
+                  <td style="padding: 10px;">${formatIQD(item.total_amount)}</td>
+                  <td style="padding: 10px; color: #16a34a;">${formatIQD(item.paid_amount)}</td>
+                  <td style="padding: 10px; font-weight: bold; color: #dc2626; background: #fef2f2;">${formatIQD(item._actualRemaining)}</td>
+                </tr>
+              `;
+            });
+
+            html += `</tbody></table></div>`;
+            container.innerHTML = html;
+          }
+
+          // ==========================================
+          // 1. دمج البيانات من الجدول الجديد والقديم للصور والبحث
+          // ==========================================
           async function getUnifiedRecords(force = false) {
             const now = Date.now();
             if (!force && unifiedCache.length > 0 && (now - lastCacheTime < 4000)) {
@@ -57,7 +252,6 @@
 
             const combined = [];
 
-            // 1. سجلات الجدول الجديد tenant_images
             if (newRes.data) {
               newRes.data.forEach(r => {
                 combined.push({
@@ -72,7 +266,6 @@
               });
             }
 
-            // 2. سجلات الجدول القديم bookings
             if (oldRes.data) {
               oldRes.data.forEach(b => {
                 let formattedDate = '';
@@ -98,7 +291,6 @@
           }
           getUnifiedRecords(true);
 
-          // تحويل التاريخ العربي مثل "15 كانون الأول 2026" إلى "15-12-2026"
           function extractDatesFromText(text) {
             const months = {
               'كانون الثاني': '01', 'يناير': '01',
@@ -127,7 +319,6 @@
             return foundDates;
           }
 
-          // نافذة تكبير الصورة (Lightbox)
           function openImageZoomModal(imgUrl, titleText) {
             let overlay = document.getElementById('farm-zoom-overlay');
             if (!overlay) {
@@ -155,7 +346,6 @@
             overlay.style.display = 'flex';
           }
 
-          // إنشاء عنصر شريط الصور المصغرة
           function buildDocsBarElement(docs, customerLabel) {
             const bar = document.createElement('div');
             bar.className = 'customer-search-docs';
@@ -181,7 +371,7 @@
           }
 
           // ==========================================
-          // 1. دمج البحث وعرض الصور في صفحة (بحث العملاء)
+          // 2. عرض الصور في صفحة (بحث العملاء)
           // ==========================================
           async function enhanceCustomerSearchPage() {
             const pageText = document.body.innerText || '';
@@ -193,7 +383,6 @@
             const records = await getUnifiedRecords();
             if (!records || records.length === 0) return;
 
-            // أ) ربط الصور مع بطاقات العملاء الموجودة أصلاً من جدول bookings
             const candidates = Array.from(document.querySelectorAll('div, span, p')).filter(el =>
               el.children.length === 0 &&
               el.innerText &&
@@ -221,7 +410,6 @@
               const phoneNum = phoneMatch ? phoneMatch[1].replace(/\s+/g, '') : '';
               const cardDates = extractDatesFromText(cardText);
 
-              // مطابقة السجلات من كلا الجدولين
               const matched = records.filter(r => {
                 const hasImg = (r.image_url && r.image_url.startsWith('http')) || (r.other_document_url && r.other_document_url.startsWith('http'));
                 if (!hasImg) return false;
@@ -247,7 +435,6 @@
               }
             });
 
-            // ب) البحث المباشر في جدول tenant_images الجديد وإظهار أي عميل غير ظاهر في نتائج الجدول القديم
             const query = (searchInput.value || '').trim();
             let extraContainer = document.getElementById('new-table-search-results');
 
@@ -261,7 +448,6 @@
               const hasImg = (r.image_url && r.image_url.startsWith('http')) || (r.other_document_url && r.other_document_url.startsWith('http'));
               if (!hasImg) return false;
 
-              // تجاهل إذا كان العميل معروضاً بالفعل في البطاقة العلوية
               if (r.customer_name && Array.from(renderedNames).some(rn => rn.includes(r.customer_name) || r.customer_name.includes(rn))) {
                 return false;
               }
@@ -281,7 +467,6 @@
               }
             }
 
-            // تجنب إعادة الرسم إذا لم يتغير نص البحث
             if (extraContainer.dataset.lastQuery === query && extraContainer.dataset.count === String(newOnlyMatches.length)) {
               return;
             }
@@ -306,7 +491,7 @@
           }
 
           // ==========================================
-          // 2. جزء رفع وعرض الصور في نافذة الحجز والتعديل
+          // 3. جزء رفع وعرض الصور في نافذة الحجز والتعديل
           // ==========================================
           let urlDoc1 = null;
           let urlDoc2 = null;
@@ -577,6 +762,7 @@
             });
 
             actionBtn.addEventListener('pointerdown', async () => {
+              setTimeout(fetchCustomerDebts, 1200);
               const info = getModalInfo(modal);
               const existing = await fetchSavedRecord(info);
               if (existing && existing.id) {
@@ -592,12 +778,16 @@
           }
 
           const observer = new MutationObserver(() => {
+            injectDebtsNavButton();
             handleBookingModal();
             enhanceCustomerSearchPage();
           });
 
           observer.observe(document.body, { childList: true, subtree: true });
-          setInterval(enhanceCustomerSearchPage, 1000);
+          setInterval(() => {
+            injectDebtsNavButton();
+            enhanceCustomerSearchPage();
+          }, 1200);
         }
       })();
     </script>
