@@ -27,83 +27,84 @@
           const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
           let currentUploadedUrl = null;
-          let activeModalId = null;
 
-          // دالة لاستخراج بيانات الحجز المفتوح في النافذة الحالية
+          // استخراج التاريخ والفترة والاسم من النافذة المفتوحة
           function getModalBookingInfo(modal) {
-            const inputs = Array.from(modal.querySelectorAll('input'));
-            const nameInput = inputs[0];
-            const phoneInput = inputs[1];
-            const heading = modal.querySelector('h2, h3, [class*="title"], div');
-            let dateStr = null;
+            const textInputs = Array.from(modal.querySelectorAll('input:not([type="file"])'));
+            const customerName = textInputs[0] ? textInputs[0].value.trim() : '';
             const textContent = modal.innerText || '';
+            
+            let dateStr = null;
             const dateMatch = textContent.match(/(\d{2})-(\d{2})-(\d{4})/);
             if (dateMatch) {
-              // تحويل DD-MM-YYYY إلى YYYY-MM-DD
               dateStr = `${dateMatch[3]}-${dateMatch[2]}-${dateMatch[1]}`;
             }
-            return {
-              customer_name: nameInput ? nameInput.value.trim() : '',
-              phone_number: phoneInput ? phoneInput.value.trim() : '',
-              date: dateStr
-            };
+
+            let periodVal = null;
+            if (textContent.includes('صباحي')) periodVal = 'morning';
+            else if (textContent.includes('مسائي')) periodVal = 'evening';
+            else if (textContent.includes('يوم كامل')) periodVal = 'full_day';
+
+            return { customer_name: customerName, date: dateStr, period: periodVal };
           }
 
-          // دالة جلب الصورة المحفوظة مسبقاً عند فتح حجز موجود أو من البحث
-          async function loadExistingImage(modal, previewImg, statusText) {
+          // جلب الصورة المحفوظة عند فتح الحجز (جديد أو تعديل)
+          async function loadExistingImage(modal, previewImg, previewLink, statusText) {
             const info = getModalBookingInfo(modal);
-            if (!info.customer_name && !info.phone_number && !info.date) return;
+            if (!info.date) return;
 
-            let query = sb.from('bookings').select('id, identity_image_url').not('identity_image_url', 'is', null);
-            if (info.date) query = query.eq('date', info.date);
-            if (info.customer_name) query = query.eq('customer_name', info.customer_name);
-            else if (info.phone_number) query = query.eq('phone_number', info.phone_number);
+            let query = sb.from('bookings')
+              .select('id, identity_image_url')
+              .eq('date', info.date)
+              .not('identity_image_url', 'is', null);
 
-            const { data } = await query.order('created_at', { ascending: false }).limit(1);
+            if (info.period) query = query.eq('period', info.period);
+
+            const { data } = await query.order('updated_at', { ascending: false }).limit(1);
             if (data && data.length > 0 && data[0].identity_image_url) {
               currentUploadedUrl = data[0].identity_image_url;
               previewImg.src = currentUploadedUrl;
+              previewLink.href = currentUploadedUrl;
               previewImg.style.display = 'block';
-              statusText.innerText = '✅ صورة المستأجر محفوظة';
+              statusText.innerText = '✅ صورة المستأجر محفوظة (اضغط على الصورة للتكبير)';
               statusText.style.color = '#2e7d32';
             }
           }
 
-          // دالة ربط الصورة بالسجل في قاعدة البيانات بعد الضغط على حفظ
-          async function linkImageToBooking(bookingInfo, imageUrl) {
-            if (!imageUrl) return;
-            // ننتظر 1.2 ثانية حتى ينتهي التطبيق من حفظ السجل في Supabase
-            setTimeout(async () => {
-              let query = sb.from('bookings').select('id');
-              if (bookingInfo.date) query = query.eq('date', bookingInfo.date);
-              if (bookingInfo.customer_name) query = query.eq('customer_name', bookingInfo.customer_name);
-              if (bookingInfo.phone_number) query = query.eq('phone_number', bookingInfo.phone_number);
+          // حفظ رابط الصورة في جدول bookings عند الضغط على حفظ أو تحديث
+          async function linkImageToBooking(info, imageUrl) {
+            if (!imageUrl || !info.date) return;
+            for (const delay of [800, 2000, 3500]) {
+              await new Promise(r => setTimeout(r, delay));
+              let query = sb.from('bookings').select('id').eq('date', info.date);
+              if (info.period) query = query.eq('period', info.period);
+              if (info.customer_name) query = query.eq('customer_name', info.customer_name);
 
-              const { data } = await query.order('created_at', { ascending: false }).limit(1);
+              const { data } = await query.order('updated_at', { ascending: false }).limit(1);
               if (data && data.length > 0) {
                 await sb.from('bookings')
                   .update({ identity_image_url: imageUrl })
                   .eq('id', data[0].id);
+                break;
               }
-            }, 1200);
+            }
           }
 
-          // مراقبة ظهور نافذة الحجز أو الاستعراض في الصفحة
+          // مراقبة ظهور نافذة الحجز أو التعديل (حفظ أو تحديث)
           const observer = new MutationObserver(() => {
             const buttons = Array.from(document.querySelectorAll('button'));
-            const saveBtn = buttons.find(b => b.innerText && b.innerText.trim() === 'حفظ');
+            const actionBtn = buttons.find(b => {
+              const txt = b.innerText ? b.innerText.trim() : '';
+              return txt === 'حفظ' || txt === 'تحديث';
+            });
 
-            if (!saveBtn) {
-              activeModalId = null;
-              return;
-            }
+            if (!actionBtn) return;
 
-            const modal = saveBtn.closest('div[role="dialog"]') || saveBtn.parentElement?.parentElement;
+            const modal = actionBtn.closest('div[role="dialog"]') || actionBtn.parentElement?.parentElement;
             if (!modal || modal.querySelector('#tenant-photo-box')) return;
 
             currentUploadedUrl = null;
 
-            // إنشاء صندوق إرفاق وعرض صورة المستأجر
             const box = document.createElement('div');
             box.id = 'tenant-photo-box';
             box.style.cssText = 'margin: 12px 0; padding: 12px; border: 1.5px dashed #2e7d32; border-radius: 10px; background: #f4fbf5; text-align: center; font-family: inherit;';
@@ -122,20 +123,19 @@
                   align-items: center;
                   gap: 6px;
                 ">
-                  📷 إرفاق صورة المستأجر
+                  📷 إرفاق / تغيير صورة المستأجر
                 </label>
-                <span id="tenant-img-status" style="font-size: 13px; color: #555;">لم يتم اختيار صورة</span>
+                <span id="tenant-img-status" style="font-size: 13px; color: #555;">جاري التحقق من الصورة...</span>
               </div>
               <input type="file" id="tenant-img-file" accept="image/*" style="display: none;" />
               <div style="margin-top: 8px;">
-                <a id="tenant-img-link" href="#" target="_blank" title="اضغط لتكبير الصورة">
-                  <img id="tenant-img-preview" src="" alt="صورة المستأجر" style="display: none; max-height: 140px; max-width: 100%; border-radius: 8px; margin: 0 auto; border: 1px solid #ccc;" />
+                <a id="tenant-img-link" href="#" target="_blank" title="اضغط لفتح الصورة بحجم كامل">
+                  <img id="tenant-img-preview" src="" alt="صورة المستأجر" style="display: none; max-height: 150px; max-width: 100%; border-radius: 8px; margin: 0 auto; border: 1px solid #ccc;" />
                 </a>
               </div>
             `;
 
-            // وضع الصندوق فوق شريط الأزرار (حفظ / نسخ / إلغاء) مباشرة
-            const btnBar = saveBtn.parentElement;
+            const btnBar = actionBtn.parentElement;
             btnBar.parentElement.insertBefore(box, btnBar);
 
             const fileInput = box.querySelector('#tenant-img-file');
@@ -143,13 +143,15 @@
             const previewImg = box.querySelector('#tenant-img-preview');
             const previewLink = box.querySelector('#tenant-img-link');
 
-            // محاولة جلب الصورة إذا كان هذا استعراضاً لحجز موجود مسبقاً
-            setTimeout(() => {
-              loadExistingImage(modal, previewImg, statusText);
-              if (previewImg.src) previewLink.href = previewImg.src;
+            // التحقق من وجود صورة محفوظة مسبقاً وعرضها فوراً
+            setTimeout(async () => {
+              await loadExistingImage(modal, previewImg, previewLink, statusText);
+              if (!currentUploadedUrl) {
+                statusText.innerText = 'لم يتم إرفاق صورة بعد';
+              }
             }, 300);
 
-            // عند اختيار صورة جديدة
+            // رفع الصورة عند اختيارها
             fileInput.addEventListener('change', async (e) => {
               const file = e.target.files[0];
               if (!file) return;
@@ -175,7 +177,7 @@
                 previewImg.src = currentUploadedUrl;
                 previewLink.href = currentUploadedUrl;
                 previewImg.style.display = 'block';
-                statusText.innerText = '✅ تم إرفاق الصورة (اضغط حفظ لتثبيتها)';
+                statusText.innerText = '✅ تم الرفع! اضغط على (' + actionBtn.innerText.trim() + ') لتثبيتها';
                 statusText.style.color = '#2e7d32';
               } catch (err) {
                 statusText.innerText = '❌ فشل الرفع: ' + err.message;
@@ -183,13 +185,15 @@
               }
             });
 
-            // ربط الصورة بالسجل عند الضغط على زر حفظ
-            saveBtn.addEventListener('click', () => {
+            // تثبيت الصورة في الجدول عند الضغط على حفظ أو تحديث
+            const saveHandler = () => {
               if (currentUploadedUrl) {
                 const info = getModalBookingInfo(modal);
                 linkImageToBooking(info, currentUploadedUrl);
               }
-            });
+            };
+            actionBtn.addEventListener('pointerdown', saveHandler);
+            actionBtn.addEventListener('click', saveHandler);
           });
 
           observer.observe(document.body, { childList: true, subtree: true });
