@@ -18,31 +18,16 @@
       (function() {
         const sbScript = document.createElement('script');
         sbScript.src = 'https://cdn.' + 'jsdelivr.net/npm/@supabase/supabase-js@2';
-        sbScript.onload = initMultiImageTable;
+        sbScript.onload = initTwoDocumentsTable;
         document.head.appendChild(sbScript);
 
-        function initMultiImageTable() {
+        function initTwoDocumentsTable() {
           const SUPABASE_URL = 'https://' + 'wwxgsadsyflbvxktzcbw' + '.supabase.co';
           const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind3eGdzYWRzeWZsYnZ4a3R6Y2J3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwOTAsImV4cCI6MjA5MjQ1NzA5MH0.7y-bJMnNFAYxHVPDDHY_dmhXld_MuU6ZyJDkXGuggwE';
           const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-          let currentImagesList = [];
-
-          // تحليل النص المخزن في image_url سواء كان رابطاً واحداً أو مصفوفة روابط
-          function parseUrls(raw) {
-            if (!raw) return [];
-            if (Array.isArray(raw)) return raw;
-            const trimmed = String(raw).trim();
-            if (trimmed.startsWith('[')) {
-              try {
-                const parsed = JSON.parse(trimmed);
-                return Array.isArray(parsed) ? parsed : [];
-              } catch (e) {
-                return [];
-              }
-            }
-            return trimmed ? [trimmed] : [];
-          }
+          let urlDoc1 = null;
+          let urlDoc2 = null;
 
           function findFullModal(btn) {
             let el = btn.parentElement;
@@ -72,7 +57,6 @@
             return { customer_name: name, phone_number: phone, booking_date: dateStr, period: period };
           }
 
-          // جلب سجل الصور من جدول tenant_images
           async function fetchSavedRecord(info) {
             if (info.booking_date && info.period) {
               const { data } = await sb.from('tenant_images')
@@ -94,84 +78,48 @@
             return null;
           }
 
-          // حفظ قائمة الصور المحدثة في جدول tenant_images
-          async function saveImagesListToTable(info, urlsArray, statusText) {
-            const serialized = JSON.stringify(urlsArray);
+          // حفظ أو تحديث الحقل المحدد دون المساس بالحقل الآخر
+          async function saveFieldToTable(info, columnName, newValue, statusEl) {
             const existing = await fetchSavedRecord(info);
 
             if (existing && existing.id) {
+              const updatePayload = {
+                customer_name: info.customer_name || existing.customer_name,
+                phone_number: info.phone_number || existing.phone_number
+              };
+              updatePayload[columnName] = newValue;
+
               const { error } = await sb.from('tenant_images')
-                .update({
-                  image_url: serialized,
-                  customer_name: info.customer_name || existing.customer_name,
-                  phone_number: info.phone_number || existing.phone_number
-                })
+                .update(updatePayload)
                 .eq('id', existing.id);
 
-              if (!error && statusText) {
-                statusText.innerText = urlsArray.length > 0
-                  ? `✅ محفوظ (${urlsArray.length} صور)`
-                  : 'تم حذف جميع الصور';
-                statusText.style.color = '#2e7d32';
+              if (!error && statusEl) {
+                statusEl.innerText = newValue ? '✅ تم الحفظ' : 'تم الحذف';
+                statusEl.style.color = '#2e7d32';
+              } else if (error && statusEl) {
+                statusEl.innerText = '❌ خطأ: ' + error.message;
+                statusEl.style.color = '#dc2626';
               }
-            } else if (urlsArray.length > 0) {
-              const { error } = await sb.from('tenant_images')
-                .insert([{
-                  customer_name: info.customer_name,
-                  phone_number: info.phone_number,
-                  booking_date: info.booking_date,
-                  period: info.period,
-                  image_url: serialized
-                }]);
+            } else if (newValue) {
+              const insertPayload = {
+                customer_name: info.customer_name,
+                phone_number: info.phone_number,
+                booking_date: info.booking_date,
+                period: info.period,
+                image_url: columnName === 'image_url' ? newValue : '',
+                other_document_url: columnName === 'other_document_url' ? newValue : ''
+              };
 
-              if (!error && statusText) {
-                statusText.innerText = `✅ تم حفظ (${urlsArray.length} صور) بنجاح!`;
-                statusText.style.color = '#2e7d32';
-              } else if (error && statusText) {
-                statusText.innerText = '❌ خطأ حفظ: ' + error.message;
-                statusText.style.color = '#dc2626';
+              const { error } = await sb.from('tenant_images').insert([insertPayload]);
+
+              if (!error && statusEl) {
+                statusEl.innerText = '✅ تم الحفظ';
+                statusEl.style.color = '#2e7d32';
+              } else if (error && statusEl) {
+                statusEl.innerText = '❌ خطأ: ' + error.message;
+                statusEl.style.color = '#dc2626';
               }
             }
-          }
-
-          // رسم معرض الصور المصغرة مع زر حذف لكل صورة
-          function renderGallery(galleryEl, statusText, modal) {
-            galleryEl.innerHTML = '';
-            currentImagesList.forEach((url, index) => {
-              const item = document.createElement('div');
-              item.style.cssText = 'position: relative; display: inline-block; width: 85px; height: 85px; border-radius: 8px; overflow: hidden; border: 1.5px solid #2e7d32; background: #fff; box-shadow: 0 2px 5px rgba(0,0,0,0.1);';
-
-              const link = document.createElement('a');
-              link.href = url;
-              link.target = '_blank';
-              link.title = 'اضغط لفتح الصورة بحجم كامل';
-
-              const img = document.createElement('img');
-              img.src = url;
-              img.alt = 'صورة ' + (index + 1);
-              img.style.cssText = 'width: 100%; height: 100%; object-fit: cover; display: block;';
-              link.appendChild(img);
-
-              const delBtn = document.createElement('button');
-              delBtn.type = 'button';
-              delBtn.innerText = '×';
-              delBtn.title = 'حذف هذه الصورة';
-              delBtn.style.cssText = 'position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%; background: rgba(220, 38, 38, 0.9); color: white; border: none; font-weight: bold; font-size: 15px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0;';
-
-              delBtn.addEventListener('click', async (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (!confirm('هل تريد حذف هذه الصورة؟')) return;
-                currentImagesList.splice(index, 1);
-                renderGallery(galleryEl, statusText, modal);
-                const info = getModalInfo(modal);
-                await saveImagesListToTable(info, currentImagesList, statusText);
-              });
-
-              item.appendChild(link);
-              item.appendChild(delBtn);
-              galleryEl.appendChild(item);
-            });
           }
 
           const observer = new MutationObserver(() => {
@@ -186,99 +134,172 @@
             const modal = findFullModal(actionBtn);
             if (!modal || modal.querySelector('#tenant-photo-box')) return;
 
-            currentImagesList = [];
+            urlDoc1 = null;
+            urlDoc2 = null;
 
             const box = document.createElement('div');
             box.id = 'tenant-photo-box';
-            box.style.cssText = 'margin: 12px 0; padding: 12px; border: 1.5px dashed #2e7d32; border-radius: 10px; background: #f4fbf5; text-align: center; font-family: inherit;';
+            box.style.cssText = 'margin: 12px 0; padding: 12px; border: 1.5px dashed #2e7d32; border-radius: 10px; background: #f4fbf5; font-family: inherit; display: grid; grid-template-columns: 1fr 1fr; gap: 10px;';
 
             box.innerHTML = `
-              <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
-                <label for="tenant-img-file" style="
+              <!-- الخانة الأولى: المستمسك الأساسي -->
+              <div style="border: 1px solid #cce3d0; border-radius: 8px; padding: 8px; background: #fff; text-align: center;">
+                <label for="tenant-img-file-1" style="
                   background-color: #2e7d32;
                   color: white;
-                  padding: 8px 16px;
-                  border-radius: 8px;
+                  padding: 7px 10px;
+                  border-radius: 6px;
                   cursor: pointer;
                   font-weight: bold;
-                  font-size: 14px;
-                  display: inline-flex;
-                  align-items: center;
-                  gap: 6px;
+                  font-size: 13px;
+                  display: block;
+                  margin-bottom: 6px;
                 ">
-                  📷 إضافة صور للمستأجر (متعدد)
+                  📷 صورة الهوية / المستمسك
                 </label>
-                <span id="tenant-img-status" style="font-size: 13px; color: #555;">جاري التحقق...</span>
+                <input type="file" id="tenant-img-file-1" accept="image/*" style="display: none;" />
+                <div id="tenant-status-1" style="font-size: 12px; color: #666; margin-bottom: 6px;">لا توجد صورة</div>
+                <div id="tenant-wrap-1" style="position: relative; display: none; width: 90px; height: 90px; margin: 0 auto;">
+                  <a id="tenant-link-1" href="#" target="_blank" title="اضغط للتكبير">
+                    <img id="tenant-prev-1" src="" style="width: 100%; height: 100%; object-fit: cover; border-radius: 6px; border: 1px solid #ccc;" />
+                  </a>
+                  <button type="button" id="tenant-del-1" title="حذف" style="position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 50%; background: #dc2626; color: white; border: none; font-weight: bold; cursor: pointer; line-height: 1; padding: 0;">×</button>
+                </div>
               </div>
-              <input type="file" id="tenant-img-file" accept="image/*" multiple style="display: none;" />
-              <div id="tenant-img-gallery" style="margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;"></div>
+
+              <!-- الخانة الثانية: مستمسك آخر -->
+              <div style="border: 1px solid #cce3d0; border-radius: 8px; padding: 8px; background: #fff; text-align: center;">
+                <label for="tenant-img-file-2" style="
+                  background-color: #1565c0;
+                  color: white;
+                  padding: 7px 10px;
+                  border-radius: 6px;
+                  cursor: pointer;
+                  font-weight: bold;
+                  font-size: 13px;
+                  display: block;
+                  margin-bottom: 6px;
+                ">
+                  📄 مستمسك آخر
+                </label>
+                <input type="file" id="tenant-img-file-2" accept="image/*" style="display: none;" />
+                <div id="tenant-status-2" style="font-size: 12px; color: #666; margin-bottom: 6px;">لا توجد صورة</div>
+                <div id="tenant-wrap-2" style="position: relative; display: none; width: 90px; height: 90px; margin: 0 auto;">
+                  <a id="tenant-link-2" href="#" target="_blank" title="اضغط للتكبير">
+                    <img id="tenant-prev-2" src="" style="width: 100%; height: 100%; object-fit: cover; border-radius: 6px; border: 1px solid #ccc;" />
+                  </a>
+                  <button type="button" id="tenant-del-2" title="حذف" style="position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 50%; background: #dc2626; color: white; border: none; font-weight: bold; cursor: pointer; line-height: 1; padding: 0;">×</button>
+                </div>
+              </div>
             `;
 
             const btnBar = actionBtn.parentElement;
             btnBar.parentElement.insertBefore(box, btnBar);
 
-            const fileInput = box.querySelector('#tenant-img-file');
-            const statusText = box.querySelector('#tenant-img-status');
-            const galleryEl = box.querySelector('#tenant-img-gallery');
+            const file1 = box.querySelector('#tenant-img-file-1');
+            const status1 = box.querySelector('#tenant-status-1');
+            const wrap1 = box.querySelector('#tenant-wrap-1');
+            const link1 = box.querySelector('#tenant-link-1');
+            const prev1 = box.querySelector('#tenant-prev-1');
+            const del1 = box.querySelector('#tenant-del-1');
 
-            // استرجاع الصور المحفوظة عند فتح النافذة
+            const file2 = box.querySelector('#tenant-img-file-2');
+            const status2 = box.querySelector('#tenant-status-2');
+            const wrap2 = box.querySelector('#tenant-wrap-2');
+            const link2 = box.querySelector('#tenant-link-2');
+            const prev2 = box.querySelector('#tenant-prev-2');
+            const del2 = box.querySelector('#tenant-del-2');
+
+            function showSlot(num, url) {
+              const wrap = num === 1 ? wrap1 : wrap2;
+              const link = num === 1 ? link1 : link2;
+              const prev = num === 1 ? prev1 : prev2;
+              const status = num === 1 ? status1 : status2;
+              if (url && url.startsWith('http')) {
+                prev.src = url;
+                link.href = url;
+                wrap.style.display = 'block';
+                status.innerText = '✅ محفوظة';
+                status.style.color = '#2e7d32';
+              } else {
+                wrap.style.display = 'none';
+                status.innerText = 'لا توجد صورة';
+                status.style.color = '#666';
+              }
+            }
+
+            // استرجاع كلا المستمسكين عند فتح النافذة
             setTimeout(async () => {
               const info = getModalInfo(modal);
               const saved = await fetchSavedRecord(info);
-              if (saved && saved.image_url) {
-                currentImagesList = parseUrls(saved.image_url);
-                renderGallery(galleryEl, statusText, modal);
-                if (currentImagesList.length > 0) {
-                  statusText.innerText = `✅ محفوظ (${currentImagesList.length} صور) - اضغط على الصورة للتكبير`;
-                  statusText.style.color = '#2e7d32';
-                  return;
-                }
+              if (saved) {
+                urlDoc1 = saved.image_url || null;
+                urlDoc2 = saved.other_document_url || null;
+                showSlot(1, urlDoc1);
+                showSlot(2, urlDoc2);
               }
-              statusText.innerText = 'لم يتم إرفاق صور بعد';
             }, 300);
 
-            // رفع صورة أو عدة صور دفعة واحدة
-            fileInput.addEventListener('change', async (e) => {
-              const files = Array.from(e.target.files || []);
-              if (files.length === 0) return;
+            // دالة رفع المستمسك (1 أو 2)
+            async function handleUpload(file, slotNum) {
+              if (!file) return;
+              const statusEl = slotNum === 1 ? status1 : status2;
+              const colName = slotNum === 1 ? 'image_url' : 'other_document_url';
 
-              statusText.innerText = `⏳ جاري رفع ${files.length} صورة...`;
-              statusText.style.color = '#d97706';
+              statusEl.innerText = '⏳ جاري الرفع...';
+              statusEl.style.color = '#d97706';
 
               try {
-                for (let i = 0; i < files.length; i++) {
-                  const file = files[i];
-                  const ext = file.name.split('.').pop();
-                  const fileName = `tenant_${Date.now()}_${i}.${ext}`;
+                const ext = file.name.split('.').pop();
+                const fileName = `doc${slotNum}_${Date.now()}.${ext}`;
 
-                  const { error } = await sb.storage
-                    .from('farm-images')
-                    .upload(fileName, file);
+                const { error } = await sb.storage.from('farm-images').upload(fileName, file);
+                if (error) throw error;
 
-                  if (error) throw error;
+                const { data } = sb.storage.from('farm-images').getPublicUrl(fileName);
+                if (slotNum === 1) urlDoc1 = data.publicUrl;
+                else urlDoc2 = data.publicUrl;
 
-                  const { data } = sb.storage
-                    .from('farm-images')
-                    .getPublicUrl(fileName);
-
-                  currentImagesList.push(data.publicUrl);
-                }
-
-                renderGallery(galleryEl, statusText, modal);
+                showSlot(slotNum, data.publicUrl);
                 const info = getModalInfo(modal);
-                await saveImagesListToTable(info, currentImagesList, statusText);
-                fileInput.value = '';
+                await saveFieldToTable(info, colName, data.publicUrl, statusEl);
               } catch (err) {
-                statusText.innerText = '❌ خطأ: ' + err.message;
-                statusText.style.color = '#dc2626';
+                statusEl.innerText = '❌ خطأ: ' + err.message;
+                statusEl.style.color = '#dc2626';
               }
+            }
+
+            file1.addEventListener('change', (e) => handleUpload(e.target.files[0], 1));
+            file2.addEventListener('change', (e) => handleUpload(e.target.files[0], 2));
+
+            // أزرار الحذف المستقلة
+            del1.addEventListener('click', async (e) => {
+              e.preventDefault();
+              if (!confirm('حذف صورة الهوية / المستمسك الأول؟')) return;
+              urlDoc1 = '';
+              showSlot(1, '');
+              await saveFieldToTable(getModalInfo(modal), 'image_url', '', status1);
             });
 
-            // تحديث بيانات المستأجر في الجدول عند الضغط على حفظ أو تحديث
-            actionBtn.addEventListener('pointerdown', () => {
-              if (currentImagesList.length > 0) {
-                const info = getModalInfo(modal);
-                saveImagesListToTable(info, currentImagesList, null);
+            del2.addEventListener('click', async (e) => {
+              e.preventDefault();
+              if (!confirm('حذف المستمسك الآخر؟')) return;
+              urlDoc2 = '';
+              showSlot(2, '');
+              await saveFieldToTable(getModalInfo(modal), 'other_document_url', '', status2);
+            });
+
+            // تحديث الاسم ورقم الهاتف عند الضغط على حفظ أو تحديث
+            actionBtn.addEventListener('pointerdown', async () => {
+              const info = getModalInfo(modal);
+              const existing = await fetchSavedRecord(info);
+              if (existing && existing.id) {
+                await sb.from('tenant_images')
+                  .update({
+                    customer_name: info.customer_name || existing.customer_name,
+                    phone_number: info.phone_number || existing.phone_number
+                  })
+                  .eq('id', existing.id);
               }
             });
           });
