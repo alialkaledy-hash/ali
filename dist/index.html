@@ -32,42 +32,111 @@
 
         const sbScript = document.createElement('script');
         sbScript.src = 'https://cdn.' + 'jsdelivr.net/npm/@supabase/supabase-js@2';
-        sbScript.onload = initFarmImagesSystem;
+        sbScript.onload = initUnifiedFarmSystem;
         document.head.appendChild(sbScript);
 
-        function initFarmImagesSystem() {
+        function initUnifiedFarmSystem() {
           const SUPABASE_URL = 'https://' + 'wwxgsadsyflbvxktzcbw' + '.supabase.co';
           const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind3eGdzYWRzeWZsYnZ4a3R6Y2J3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwOTAsImV4cCI6MjA5MjQ1NzA5MH0.7y-bJMnNFAYxHVPDDHY_dmhXld_MuU6ZyJDkXGuggwE';
           const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-          let allImagesCache = [];
+          let unifiedCache = [];
           let lastCacheTime = 0;
 
-          // جلب وتحديث ذاكرة الصور من جدول tenant_images
-          async function getImagesCache(force = false) {
+          // جلب ودمج البيانات من الجدول الجديد (tenant_images) والجدول القديم (bookings)
+          async function getUnifiedRecords(force = false) {
             const now = Date.now();
-            if (!force && allImagesCache.length > 0 && (now - lastCacheTime < 5000)) {
-              return allImagesCache;
+            if (!force && unifiedCache.length > 0 && (now - lastCacheTime < 4000)) {
+              return unifiedCache;
             }
-            const { data } = await sb.from('tenant_images').select('*').order('id', { ascending: false });
-            if (data) {
-              allImagesCache = data;
-              lastCacheTime = now;
-            }
-            return allImagesCache;
-          }
-          getImagesCache(true);
 
-          // نافذة عارض الصور المكبر (Lightbox) عند الضغط على أي صورة في البحث أو الحجز
+            const [newRes, oldRes] = await Promise.all([
+              sb.from('tenant_images').select('*').order('id', { ascending: false }),
+              sb.from('bookings').select('id, customer_name, phone_number, date, period, identity_image_url').order('id', { ascending: false }).limit(300)
+            ]);
+
+            const combined = [];
+
+            // 1. سجلات الجدول الجديد tenant_images
+            if (newRes.data) {
+              newRes.data.forEach(r => {
+                combined.push({
+                  source: 'new',
+                  customer_name: (r.customer_name || '').trim(),
+                  phone_number: (r.phone_number || '').trim(),
+                  booking_date: (r.booking_date || '').trim(),
+                  period: (r.period || '').trim(),
+                  image_url: (r.image_url || '').trim(),
+                  other_document_url: (r.other_document_url || '').trim()
+                });
+              });
+            }
+
+            // 2. سجلات الجدول القديم bookings
+            if (oldRes.data) {
+              oldRes.data.forEach(b => {
+                let formattedDate = '';
+                if (b.date && /^\d{4}-\d{2}-\d{2}/.test(b.date)) {
+                  const parts = b.date.slice(0, 10).split('-');
+                  formattedDate = `${parts[2]}-${parts[1]}-${parts[0]}`;
+                }
+                combined.push({
+                  source: 'old',
+                  customer_name: (b.customer_name || '').trim(),
+                  phone_number: (b.phone_number || '').trim(),
+                  booking_date: formattedDate,
+                  period: (b.period || '').trim(),
+                  image_url: (b.identity_image_url || '').trim(),
+                  other_document_url: ''
+                });
+              });
+            }
+
+            unifiedCache = combined;
+            lastCacheTime = now;
+            return unifiedCache;
+          }
+          getUnifiedRecords(true);
+
+          // تحويل التاريخ العربي مثل "15 كانون الأول 2026" إلى "15-12-2026"
+          function extractDatesFromText(text) {
+            const months = {
+              'كانون الثاني': '01', 'يناير': '01',
+              'شباط': '02', 'فبراير': '02',
+              'آذار': '03', 'مارس': '03',
+              'نيسان': '04', 'أبريل': '04',
+              'أيار': '05', 'مايو': '05',
+              'حزيران': '06', 'يونيو': '06',
+              'تموز': '07', 'يوليو': '07',
+              'آب': '08', 'أغسطس': '08',
+              'أيلول': '09', 'سبتمبر': '09',
+              'تشرين الأول': '10', 'أكتوبر': '10',
+              'تشرين الثاني': '11', 'نوفمبر': '11',
+              'كانون الأول': '12', 'ديسمبر': '12'
+            };
+            const foundDates = [];
+            for (const [mName, mNum] of Object.entries(months)) {
+              const regex = new RegExp(`(\\d{1,2})\\s+${mName}\\s+(\\d{4})`, 'g');
+              let match;
+              while ((match = regex.exec(text)) !== null) {
+                foundDates.push(`${match[1].padStart(2, '0')}-${mNum}-${match[2]}`);
+              }
+            }
+            const numMatches = text.match(/(\d{2}-\d{2}-\d{4})/g);
+            if (numMatches) foundDates.push(...numMatches);
+            return foundDates;
+          }
+
+          // نافذة تكبير الصورة (Lightbox)
           function openImageZoomModal(imgUrl, titleText) {
             let overlay = document.getElementById('farm-zoom-overlay');
             if (!overlay) {
               overlay = document.createElement('div');
               overlay.id = 'farm-zoom-overlay';
-              overlay.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.85); z-index: 99999; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; font-family: inherit;';
+              overlay.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.88); z-index: 99999; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; font-family: inherit;';
               overlay.innerHTML = `
                 <div style="color: white; font-size: 16px; font-weight: bold; margin-bottom: 12px;" id="farm-zoom-title"></div>
-                <img id="farm-zoom-img" src="" style="max-width: 95vw; max-height: 80vh; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,0.5); background: #fff;" />
+                <img id="farm-zoom-img" src="" style="max-width: 95vw; max-height: 78vh; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,0.5); background: #fff;" />
                 <div style="margin-top: 15px; display: flex; gap: 10px;">
                   <a id="farm-zoom-newtab" href="#" target="_blank" style="background: #2e7d32; color: white; padding: 8px 18px; border-radius: 8px; text-decoration: none; font-weight: bold; font-size: 14px;">فتح في نافذة مستقلة ↗</a>
                   <button type="button" id="farm-zoom-close" style="background: #dc2626; color: white; padding: 8px 18px; border-radius: 8px; border: none; font-weight: bold; font-size: 14px; cursor: pointer;">إغلاق ×</button>
@@ -86,50 +155,84 @@
             overlay.style.display = 'flex';
           }
 
+          // إنشاء عنصر شريط الصور المصغرة
+          function buildDocsBarElement(docs, customerLabel) {
+            const bar = document.createElement('div');
+            bar.className = 'customer-search-docs';
+            bar.style.cssText = 'display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; padding: 8px 12px; background: #f4fbf5; border: 1.5px solid #2e7d32; border-radius: 10px;';
+
+            docs.forEach(doc => {
+              const item = document.createElement('div');
+              item.style.cssText = 'display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid #bbb; border-radius: 8px; padding: 5px 10px; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.08);';
+              item.innerHTML = `
+                <img src="${doc.url}" alt="${doc.label}" style="width: 52px; height: 52px; object-fit: cover; border-radius: 6px; border: 1px solid #ccc;" />
+                <div style="text-align: right;">
+                  <div style="font-size: 13px; font-weight: bold; color: #1b5e20;">${doc.label}</div>
+                  <div style="font-size: 11px; color: #555;">🔍 اضغط للتكبير</div>
+                </div>
+              `;
+              item.addEventListener('click', (e) => {
+                e.stopPropagation();
+                openImageZoomModal(doc.url, `${doc.label} - ${customerLabel}`);
+              });
+              bar.appendChild(item);
+            });
+            return bar;
+          }
+
           // ==========================================
-          // 1. جزء عرض الصور في صفحة (بحث العملاء)
+          // 1. دمج البحث وعرض الصور في صفحة (بحث العملاء)
           // ==========================================
-          async function injectSearchCustomerImages() {
+          async function enhanceCustomerSearchPage() {
             const pageText = document.body.innerText || '';
             if (!pageText.includes('بحث العملاء')) return;
 
-            const records = await getImagesCache();
+            const searchInput = document.querySelector('input[type="text"], input[type="search"], input:not([type="file"])');
+            if (!searchInput) return;
+
+            const records = await getUnifiedRecords();
             if (!records || records.length === 0) return;
 
-            // البحث عن بطاقات نتائج العملاء (التي تحتوي على "عدد الحجوزات:")
-            const allDivs = Array.from(document.querySelectorAll('div'));
-            const bookingCountEls = allDivs.filter(el =>
+            // أ) ربط الصور مع بطاقات العملاء الموجودة أصلاً من جدول bookings
+            const candidates = Array.from(document.querySelectorAll('div, span, p')).filter(el =>
               el.children.length === 0 &&
               el.innerText &&
-              el.innerText.includes('عدد الحجوزات:')
+              el.innerText.includes('عدد الحجوزات')
             );
 
-            bookingCountEls.forEach(countEl => {
-              // الصعود للحاوية التي تضم الاسم ورقم الهاتف وعدد الحجوزات
-              let headerBox = countEl.parentElement;
-              let cardBox = headerBox ? headerBox.parentElement : null;
-              if (!headerBox || !cardBox || cardBox.querySelector('.customer-search-docs')) return;
+            const renderedNames = new Set();
 
-              const headerText = headerBox.innerText || '';
-              const lines = headerText.split('\n').map(s => s.trim()).filter(Boolean);
+            candidates.forEach(countEl => {
+              let card = countEl.parentElement;
+              for (let i = 0; i < 6 && card; i++) {
+                if ((card.innerText || '').includes('إجمالي المدفوع') || (card.innerText || '').includes('التاريخ')) break;
+                card = card.parentElement;
+              }
+              if (!card) return;
+
+              const cardText = card.innerText || '';
+              const lines = cardText.split('\n').map(s => s.trim()).filter(Boolean);
               const customerName = lines[0] || '';
-              const phoneMatch = headerText.match(/(\+?\d[\d\s-]{5,})/);
-              const phoneNum = phoneMatch ? phoneMatch[1].trim() : '';
+              if (customerName) renderedNames.add(customerName);
 
-              // مطابقة سجلات الصور لهذا العميل بالاسم أو رقم الهاتف
-              const matchedRecords = records.filter(r => {
-                const hasAnyImg = (r.image_url && r.image_url.startsWith('http')) || (r.other_document_url && r.other_document_url.startsWith('http'));
-                if (!hasAnyImg) return false;
-                const nameMatch = customerName && r.customer_name && (r.customer_name.trim().includes(customerName) || customerName.includes(r.customer_name.trim()));
-                const phoneOk = phoneNum && r.phone_number && r.phone_number.includes(phoneNum);
-                return nameMatch || phoneOk;
+              if (card.querySelector('.customer-search-docs')) return;
+
+              const phoneMatch = cardText.match(/(\+?\d[\d\s-]{5,})/);
+              const phoneNum = phoneMatch ? phoneMatch[1].replace(/\s+/g, '') : '';
+              const cardDates = extractDatesFromText(cardText);
+
+              // مطابقة السجلات من كلا الجدولين
+              const matched = records.filter(r => {
+                const hasImg = (r.image_url && r.image_url.startsWith('http')) || (r.other_document_url && r.other_document_url.startsWith('http'));
+                if (!hasImg) return false;
+                const nameOk = customerName && r.customer_name && (r.customer_name.includes(customerName) || customerName.includes(r.customer_name));
+                const phoneOk = phoneNum && r.phone_number && (r.phone_number.replace(/\s+/g, '').includes(phoneNum) || phoneNum.includes(r.phone_number.replace(/\s+/g, '')));
+                const dateOk = r.booking_date && cardDates.includes(r.booking_date);
+                return nameOk || phoneOk || dateOk;
               });
 
-              if (matchedRecords.length === 0) return;
-
-              // تجميع كل الروابط الفريدة لهذا العميل
               const docs = [];
-              matchedRecords.forEach(rec => {
+              matched.forEach(rec => {
                 if (rec.image_url && rec.image_url.startsWith('http') && !docs.some(d => d.url === rec.image_url)) {
                   docs.push({ label: '📷 صورة الهوية', url: rec.image_url });
                 }
@@ -138,32 +241,67 @@
                 }
               });
 
-              if (docs.length === 0) return;
+              if (docs.length > 0) {
+                const docsBar = buildDocsBarElement(docs, customerName);
+                card.insertBefore(docsBar, card.children[1] || card.firstChild);
+              }
+            });
 
-              // إنشاء شريط الصور المصغرة بجانب معلومات العميل
-              const docsContainer = document.createElement('div');
-              docsContainer.className = 'customer-search-docs';
-              docsContainer.style.cssText = 'display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; padding: 8px 10px; background: #f4fbf5; border: 1px solid #cce3d0; border-radius: 8px;';
+            // ب) البحث المباشر في جدول tenant_images الجديد وإظهار أي عميل غير ظاهر في نتائج الجدول القديم
+            const query = (searchInput.value || '').trim();
+            let extraContainer = document.getElementById('new-table-search-results');
 
-              docs.forEach(doc => {
-                const thumbBtn = document.createElement('div');
-                thumbBtn.title = 'اضغط لتكبير الصورة';
-                thumbBtn.style.cssText = 'display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid #2e7d32; border-radius: 8px; padding: 4px 8px; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,0.08); transition: transform 0.15s;';
-                thumbBtn.innerHTML = `
-                  <img src="${doc.url}" alt="${doc.label}" style="width: 48px; height: 48px; object-fit: cover; border-radius: 6px; border: 1px solid #ddd;" />
-                  <div style="text-align: right;">
-                    <div style="font-size: 12px; font-weight: bold; color: #1b5e20;">${doc.label}</div>
-                    <div style="font-size: 11px; color: #666;">🔍 اضغط للتكبير</div>
-                  </div>
-                `;
-                thumbBtn.addEventListener('click', (e) => {
-                  e.stopPropagation();
-                  openImageZoomModal(doc.url, `${doc.label} - ${customerName}`);
-                });
-                docsContainer.appendChild(thumbBtn);
-              });
+            if (!query || query.length < 2) {
+              if (extraContainer) extraContainer.innerHTML = '';
+              return;
+            }
 
-              headerBox.appendChild(docsContainer);
+            const newOnlyMatches = records.filter(r => {
+              if (r.source !== 'new') return false;
+              const hasImg = (r.image_url && r.image_url.startsWith('http')) || (r.other_document_url && r.other_document_url.startsWith('http'));
+              if (!hasImg) return false;
+
+              // تجاهل إذا كان العميل معروضاً بالفعل في البطاقة العلوية
+              if (r.customer_name && Array.from(renderedNames).some(rn => rn.includes(r.customer_name) || r.customer_name.includes(rn))) {
+                return false;
+              }
+
+              return (r.customer_name && r.customer_name.includes(query)) ||
+                     (r.phone_number && r.phone_number.includes(query)) ||
+                     (r.booking_date && r.booking_date.includes(query));
+            });
+
+            if (!extraContainer) {
+              extraContainer = document.createElement('div');
+              extraContainer.id = 'new-table-search-results';
+              extraContainer.style.cssText = 'margin-top: 14px;';
+              const searchWrapper = searchInput.closest('div')?.parentElement || searchInput.parentElement;
+              if (searchWrapper && searchWrapper.parentElement) {
+                searchWrapper.parentElement.appendChild(extraContainer);
+              }
+            }
+
+            // تجنب إعادة الرسم إذا لم يتغير نص البحث
+            if (extraContainer.dataset.lastQuery === query && extraContainer.dataset.count === String(newOnlyMatches.length)) {
+              return;
+            }
+            extraContainer.dataset.lastQuery = query;
+            extraContainer.dataset.count = String(newOnlyMatches.length);
+            extraContainer.innerHTML = '';
+
+            newOnlyMatches.forEach(rec => {
+              const card = document.createElement('div');
+              card.style.cssText = 'background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 14px; margin-bottom: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.05); text-align: right;';
+              card.innerHTML = `
+                <div style="font-weight: bold; font-size: 16px; color: #111;">${rec.customer_name || 'مستأجر'}</div>
+                <div style="font-size: 13px; color: #666; margin: 2px 0;">${rec.phone_number || ''}</div>
+                <div style="font-size: 12px; color: #2e7d32; margin-bottom: 6px;">سجل المستمسكات — التاريخ: ${rec.booking_date || '-'} (${rec.period || '-'})</div>
+              `;
+              const docs = [];
+              if (rec.image_url && rec.image_url.startsWith('http')) docs.push({ label: '📷 صورة الهوية', url: rec.image_url });
+              if (rec.other_document_url && rec.other_document_url.startsWith('http')) docs.push({ label: '📄 مستمسك آخر', url: rec.other_document_url });
+              card.appendChild(buildDocsBarElement(docs, rec.customer_name));
+              extraContainer.appendChild(card);
             });
           }
 
@@ -247,7 +385,7 @@
                 .eq('id', existing.id);
 
               if (!error) {
-                await getImagesCache(true);
+                await getUnifiedRecords(true);
                 if (statusEl) {
                   statusEl.innerText = newValue ? '✅ تم الحفظ' : 'تم الحذف';
                   statusEl.style.color = '#2e7d32';
@@ -269,7 +407,7 @@
               const { error } = await sb.from('tenant_images').insert([insertPayload]);
 
               if (!error) {
-                await getImagesCache(true);
+                await getUnifiedRecords(true);
                 if (statusEl) {
                   statusEl.innerText = '✅ تم الحفظ';
                   statusEl.style.color = '#2e7d32';
@@ -448,18 +586,18 @@
                     phone_number: info.phone_number || existing.phone_number
                   })
                   .eq('id', existing.id);
-                await getImagesCache(true);
+                await getUnifiedRecords(true);
               }
             });
           }
 
           const observer = new MutationObserver(() => {
             handleBookingModal();
-            injectSearchCustomerImages();
+            enhanceCustomerSearchPage();
           });
 
           observer.observe(document.body, { childList: true, subtree: true });
-          setInterval(injectSearchCustomerImages, 1500);
+          setInterval(enhanceCustomerSearchPage, 1000);
         }
       })();
     </script>
