@@ -1,0 +1,750 @@
+(function() {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.getRegistrations().then(regs => regs.forEach(r => r.unregister()));
+  }
+
+  const sbScript = document.createElement('script');
+  sbScript.src = 'https://cdn.' + 'jsdelivr.net/npm/@supabase/supabase-js@2';
+  sbScript.onload = startSystem;
+  document.head.appendChild(sbScript);
+
+  function startSystem() {
+    const URL = 'https://' + 'wwxgsadsyflbvxktzcbw' + '.supabase.co';
+    const KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Ind3eGdzYWRzeWZsYnZ4a3R6Y2J3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwOTAsImV4cCI6MjA5MjQ1NzA5MH0.7y-bJMnNFAYxHVPDDHY_dmhXld_MuU6ZyJDkXGuggwE';
+    const sb = window.supabase.createClient(URL, KEY);
+
+    let settings = {
+      morning_price: '150,000', evening_price: '150,000', full_day_price: '250,000',
+      morning_time: 'من 9:00 صباحاً إلى 5:00 مساءً',
+      evening_time: 'من 6:00 مساءً إلى 2:00 ليلاً',
+      full_day_time: 'من 10:00 صباحاً إلى 10:00 صباح اليوم التالي',
+      payment_account: 'يرجى التواصل لمعرفة رقم الدفع',
+      admin_whatsapp: '9647700000000',
+      callmebot_apikey: '',
+      farm_rules: '• الحفاظ على نظافة المزرعة والمسبح.\n• تثبيت الحجز يتم بعد تحويل نصف المبلغ.'
+    };
+
+    let debtsCache = [], vipCache = [], unifiedCache = [], pendingRequests = [];
+    const fmtIQD = n => Number(n || 0).toLocaleString('en-US') + ' د.ع.';
+
+    // 1. ضغط الصور التلقائي الذكي (يوفر 85% من المساحة السحابية)
+    function compressImage(file, maxW = 1000, quality = 0.72) {
+      return new Promise((resolve) => {
+        if (!file || !file.type.startsWith('image/')) return resolve(file);
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onload = () => {
+            let w = img.width, h = img.height;
+            if (w > maxW) { h = Math.round((h * maxW) / w); w = maxW; }
+            const canvas = document.createElement('canvas');
+            canvas.width = w; canvas.height = h;
+            canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+            canvas.toBlob((blob) => {
+              resolve(blob ? new File([blob], file.name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' }) : file);
+            }, 'image/jpeg', quality);
+          };
+          img.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function loadSettings() {
+      const { data } = await sb.from('farm_settings').select('*').eq('id', 1).single();
+      if (data) settings = { ...settings, ...data };
+      return settings;
+    }
+
+    // إشعار واتساب تلقائي للإدارة عند ورود طلب حجز إلكتروني
+    async function notifyAdminWhatsApp(req) {
+      await loadSettings();
+      const text = `🌿 طلب حجز إلكتروني جديد - مزرعة دينور DeeNooR\n👤 الاسم: ${req.customer_name}\n📱 الهاتف: ${req.phone_number}\n📅 التاريخ: ${req.booking_date}\n⏰ الفترة: ${req.period}\n💰 العربون: ${fmtIQD(req.deposit_amount)}\n🧾 وصل الدفع: ${req.receipt_image_url || 'لا يوجد'}`;
+      if (settings.callmebot_apikey && settings.admin_whatsapp) {
+        const cleanPhone = settings.admin_whatsapp.replace(/\D/g, '');
+        const apiUrl = `https://callmebot.com{cleanPhone}&text=${encodeURIComponent(text)}&apikey=${encodeURIComponent(settings.callmebot_apikey)}`;
+        fetch(apiUrl, { mode: 'no-cors' }).catch(() => {});
+      }
+      return text;
+    }
+
+    // =========================================================
+    // واجهة الزبائن العامة (مزرعة دينور DeeNooR ترحب بكم)
+    // =========================================================
+    const isAdminMode = sessionStorage.getItem('deenoor_admin') === '1' || window.location.search.includes('admin=1');
+    if (window.location.search.includes('admin=1')) sessionStorage.setItem('deenoor_admin', '1');
+
+    if (!isAdminMode) {
+      document.title = 'مزرعة دينور DeeNooR ترحب بكم';
+      renderPublicBookingPortal();
+      return;
+    }
+
+    async function renderPublicBookingPortal() {
+      await loadSettings();
+      const root = document.getElementById('root');
+      if (root) root.style.display = 'none';
+
+      const portal = document.createElement('div');
+      portal.id = 'deenoor-public-portal';
+      portal.style.cssText = 'min-height:100vh;background:linear-gradient(180deg,#f0fdf4 0%,#ffffff 100%);font-family:Tahoma,Arial,sans-serif;direction:rtl;color:#111;padding-bottom:40px;';
+
+      const todayISO = new Date().toISOString().slice(0, 10);
+
+      portal.innerHTML = `
+        <div style="background:linear-gradient(135deg,#14532d,#166534);color:white;padding:18px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;box-shadow:0 4px 12px rgba(0,0,0,0.15);">
+          <div>
+            <h1 style="margin:0;font-size:22px;">🌿 مزرعة دينور DeeNooR ترحب بكم</h1>
+            <p style="margin:4px 0 0;font-size:13px;opacity:0.9;">الاستعلام عن الأيام المتاحة وتثبيت الحجز الإلكتروني</p>
+          </div>
+          <button id="enter-admin-btn" style="background:rgba(255,255,255,0.18);color:white;border:1px solid rgba(255,255,255,0.4);padding:7px 14px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:bold;">🔐 دخول الإدارة</button>
+        </div>
+
+        <div style="max-width:780px;margin:20px auto;padding:0 15px;">
+          <!-- الأسعار والأوقات -->
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:18px;">
+            <div style="background:#fff;border:1.5px solid #bbf7d0;border-radius:12px;padding:14px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,0.04);">
+              <div style="font-weight:bold;color:#166534;font-size:16px;">☀️ الفترة الصباحية</div>
+              <div style="font-size:18px;font-weight:bold;color:#111;margin:6px 0;">${settings.morning_price} د.ع.</div>
+              <div style="font-size:12px;color:#555;">${settings.morning_time}</div>
+            </div>
+            <div style="background:#fff;border:1.5px solid #bbf7d0;border-radius:12px;padding:14px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,0.04);">
+              <div style="font-weight:bold;color:#166534;font-size:16px;">🌙 الفترة المسائية</div>
+              <div style="font-size:18px;font-weight:bold;color:#111;margin:6px 0;">${settings.evening_price} د.ع.</div>
+              <div style="font-size:12px;color:#555;">${settings.evening_time}</div>
+            </div>
+            <div style="background:#fff;border:1.5px solid #bbf7d0;border-radius:12px;padding:14px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,0.04);">
+              <div style="font-weight:bold;color:#166534;font-size:16px;">🌟 يوم كامل</div>
+              <div style="font-size:18px;font-weight:bold;color:#111;margin:6px 0;">${settings.full_day_price} د.ع.</div>
+              <div style="font-size:12px;color:#555;">${settings.full_day_time}</div>
+            </div>
+          </div>
+
+          <!-- فحص التوفر ونموذج الحجز -->
+          <div style="background:#fff;border-radius:14px;padding:20px;box-shadow:0 6px 20px rgba(0,0,0,0.07);border:1px solid #e5e7eb;">
+            <h2 style="margin:0 0 14px;font-size:18px;color:#14532d;">📅 اختر تاريخ الحجز للتحقق من التوفر</h2>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
+              <input type="date" id="pub-date" min="${todayISO}" value="${todayISO}" style="padding:10px 14px;border:1.5px solid #16a34a;border-radius:8px;font-size:15px;font-family:inherit;" />
+              <div id="pub-availability-box" style="flex:1;padding:10px 14px;border-radius:8px;background:#f0fdf4;border:1px solid #bbf7d0;font-weight:bold;font-size:14px;color:#166534;">جاري فحص التوفر...</div>
+            </div>
+
+            <div style="background:#eff6ff;border:1.5px solid #93c5fd;border-radius:10px;padding:12px 15px;margin-bottom:16px;">
+              <div style="font-weight:bold;color:#1e40af;font-size:14px;margin-bottom:4px;">💳 معلومات تحويل نصف مبلغ الحجز (العربون):</div>
+              <div style="font-size:15px;font-weight:bold;color:#111;">${settings.payment_account}</div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:14px;">
+              <div>
+                <label style="display:block;font-weight:bold;font-size:13px;margin-bottom:4px;">الاسم الكامل للمستأجر *</label>
+                <input type="text" id="pub-name" placeholder="اكتب اسمك الثلاثي" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #ccc;border-radius:8px;font-size:14px;" />
+              </div>
+              <div>
+                <label style="display:block;font-weight:bold;font-size:13px;margin-bottom:4px;">رقم الهاتف (واتساب) *</label>
+                <input type="tel" id="pub-phone" placeholder="07700000000" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #ccc;border-radius:8px;font-size:14px;" />
+              </div>
+              <div>
+                <label style="display:block;font-weight:bold;font-size:13px;margin-bottom:4px;">الفترة المطلوبة *</label>
+                <select id="pub-period" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #ccc;border-radius:8px;font-size:14px;background:#fff;">
+                  <option value="صباحي">صباحي (${settings.morning_price} د.ع.)</option>
+                  <option value="مسائي">مسائي (${settings.evening_price} د.ع.)</option>
+                  <option value="يوم كامل">يوم كامل (${settings.full_day_price} د.ع.)</option>
+                </select>
+              </div>
+              <div>
+                <label style="display:block;font-weight:bold;font-size:13px;margin-bottom:4px;">المبلغ المحوّل (نصف المبلغ) *</label>
+                <input type="number" id="pub-deposit" placeholder="مثال: 75000" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #ccc;border-radius:8px;font-size:14px;" />
+              </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:14px;">
+              <div style="border:1.5px dashed #16a34a;border-radius:10px;padding:10px;text-align:center;background:#f0fdf4;">
+                <label for="pub-receipt-file" style="cursor:pointer;font-weight:bold;color:#166534;display:block;">🧾 إرفاق صورة وصل التحويل *</label>
+                <input type="file" id="pub-receipt-file" accept="image/*" style="display:none;" />
+                <div id="pub-receipt-status" style="font-size:12px;color:#555;margin-top:4px;">لم يتم اختيار صورة</div>
+              </div>
+              <div style="border:1.5px dashed #2563eb;border-radius:10px;padding:10px;text-align:center;background:#eff6ff;">
+                <label for="pub-id-file" style="cursor:pointer;font-weight:bold;color:#1e40af;display:block;">🪪 إرفاق صورة الهوية *</label>
+                <input type="file" id="pub-id-file" accept="image/*" style="display:none;" />
+                <div id="pub-id-status" style="font-size:12px;color:#555;margin-top:4px;">لم يتم اختيار صورة</div>
+              </div>
+            </div>
+
+            <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px;color:#78350f;white-space:pre-line;">
+              <strong>📜 شروط وتعليمات المزرعة:</strong>\n${settings.farm_rules}
+            </div>
+
+            <label style="display:flex;align-items:center;gap:8px;font-weight:bold;font-size:14px;margin-bottom:16px;cursor:pointer;">
+              <input type="checkbox" id="pub-agree" style="width:18px;height:18px;" />
+              <span>أوافق على شروط المزرعة وأؤكد صحة بيانات التحويل</span>
+            </label>
+
+            <button id="pub-submit-btn" type="button" style="width:100%;padding:13px;background:#16a34a;color:white;border:none;border-radius:10px;font-size:16px;font-weight:bold;cursor:pointer;">✅ إرسال وتثبيت طلب الحجز</button>
+            <div id="pub-result-box" style="margin-top:14px;display:none;"></div>
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(portal);
+
+      document.getElementById('enter-admin-btn').addEventListener('click', () => {
+        sessionStorage.setItem('deenoor_admin', '1');
+        window.location.reload();
+      });
+
+      const dateInput = document.getElementById('pub-date');
+      const availBox = document.getElementById('pub-availability-box');
+      const periodSelect = document.getElementById('pub-period');
+
+      async function checkDateAvailability() {
+        const dVal = dateInput.value;
+        if (!dVal) return;
+        availBox.innerText = '⏳ جاري التحقق...';
+        const { data } = await sb.rpc('get_booked_slots');
+        const booked = (data || []).filter(s => s.booking_date === dVal);
+        const periods = booked.map(b => b.period);
+
+        const hasFull = periods.includes('full_day') || periods.includes('يوم كامل') || (periods.includes('morning') && periods.includes('evening'));
+        const hasMorn = periods.includes('morning') || periods.includes('صباحي');
+        const hasEve = periods.includes('evening') || periods.includes('مسائي');
+
+        Array.from(periodSelect.options).forEach(opt => opt.disabled = false);
+
+        if (hasFull) {
+          availBox.style.background = '#fef2f2'; availBox.style.borderColor = '#fecaca'; availBox.style.color = '#b91c1c';
+          availBox.innerText = '❌ هذا اليوم محجوز بالكامل، يرجى اختيار يوم آخر';
+          Array.from(periodSelect.options).forEach(opt => opt.disabled = true);
+        } else if (hasMorn) {
+          availBox.style.background = '#fffbeb'; availBox.style.borderColor = '#fde68a'; availBox.style.color = '#b45309';
+          availBox.innerText = '⚠️ الفترة الصباحية محجوزة — متاح: الفترة المسائية فقط';
+          periodSelect.options[0].disabled = true; periodSelect.options[2].disabled = true;
+          periodSelect.value = 'مسائي';
+        } else if (hasEve) {
+          availBox.style.background = '#fffbeb'; availBox.style.borderColor = '#fde68a'; availBox.style.color = '#b45309';
+          availBox.innerText = '⚠️ الفترة المسائية محجوزة — متاح: الفترة الصباحية فقط';
+          periodSelect.options[1].disabled = true; periodSelect.options[2].disabled = true;
+          periodSelect.value = 'صباحي';
+        } else {
+          availBox.style.background = '#f0fdf4'; availBox.style.borderColor = '#bbf7d0'; availBox.style.color = '#166534';
+          availBox.innerText = '✅ جميع الفترات متاحة للحجز في هذا اليوم!';
+        }
+      }
+
+      dateInput.addEventListener('change', checkDateAvailability);
+      checkDateAvailability();
+
+      let receiptUrl = '', idUrl = '';
+      async function uploadPublicFile(file, prefix, statusEl) {
+        if (!file) return '';
+        statusEl.innerText = '⏳ جاري ضغط ورفع الصورة...';
+        const compressed = await compressImage(file);
+        const fileName = `${prefix}_${Date.now()}.jpg`;
+        const { error } = await sb.storage.from('farm-images').upload(fileName, compressed);
+        if (error) { statusEl.innerText = '❌ فشل الرفع: ' + error.message; return ''; }
+        const { data } = sb.storage.from('farm-images').getPublicUrl(fileName);
+        statusEl.innerText = '✅ تم إرفاق الصورة بنجاح';
+        return data.publicUrl;
+      }
+
+      document.getElementById('pub-receipt-file').addEventListener('change', async (e) => {
+        receiptUrl = await uploadPublicFile(e.target.files[0], 'receipt', document.getElementById('pub-receipt-status'));
+      });
+      document.getElementById('pub-id-file').addEventListener('change', async (e) => {
+        idUrl = await uploadPublicFile(e.target.files[0], 'pubid', document.getElementById('pub-id-status'));
+      });
+
+      document.getElementById('pub-submit-btn').addEventListener('click', async () => {
+        const name = document.getElementById('pub-name').value.trim();
+        const phone = document.getElementById('pub-phone').value.trim();
+        const bDate = dateInput.value;
+        const period = periodSelect.value;
+        const deposit = Number(document.getElementById('pub-deposit').value || 0);
+        const agreed = document.getElementById('pub-agree').checked;
+
+        if (!name || !phone || !bDate || !deposit) return alert('يرجى ملء الاسم ورقم الهاتف ومبلغ التحويل');
+        if (!receiptUrl) return alert('يرجى إرفاق صورة وصل تحويل نصف المبلغ');
+        if (!agreed) return alert('يرجى الموافقة على شروط المزرعة أولاً');
+
+        const btn = document.getElementById('pub-submit-btn');
+        btn.disabled = true; btn.innerText = '⏳ جاري إرسال الطلب...';
+
+        const reqPayload = {
+          customer_name: name, phone_number: phone, booking_date: bDate,
+          period: period, deposit_amount: deposit, receipt_image_url: receiptUrl,
+          identity_image_url: idUrl, status: 'pending'
+        };
+
+        const { error } = await sb.from('online_booking_requests').insert([reqPayload]);
+        if (error) {
+          btn.disabled = false; btn.innerText = '✅ إرسال وتثبيت طلب الحجز';
+          return alert('حدث خطأ: ' + error.message);
+        }
+
+        const waMsg = await notifyAdminWhatsApp(reqPayload);
+        const adminPhone = (settings.admin_whatsapp || '').replace(/\D/g, '');
+        const waLink = 'https://' + 'wa.me/' + adminPhone + '?text=' + encodeURIComponent(waMsg);
+
+        const resBox = document.getElementById('pub-result-box');
+        resBox.style.display = 'block';
+        resBox.innerHTML = `
+          <div style="background:#f0fdf4;border:2px solid #16a34a;border-radius:10px;padding:16px;text-align:center;">
+            <div style="font-size:17px;font-weight:bold;color:#14532d;margin-bottom:8px;">🎉 تم استلام طلب حجزك بنجاح!</div>
+            <p style="font-size:13px;color:#333;margin-bottom:12px;">سيتم مراجعة وصل التحويل وتثبيت الحجز فوراً. اضغط الزر أدناه لإرسال إشعار تأكيد مباشر لإدارة المزرعة عبر واتساب:</p>
+            <a href="${waLink}" target="_blank" style="display:inline-block;background:#16a34a;color:white;padding:10px 20px;border-radius:8px;text-decoration:none;font-weight:bold;">📲 تأكيد عبر واتساب الإدارة</a>
+          </div>
+        `;
+        btn.style.display = 'none';
+      });
+    }
+
+    // =========================================================
+    // لوحة تحكم الإدارة (جميع الميزات المتكاملة)
+    // =========================================================
+    loadSettings();
+
+    async function refreshAnalytics() {
+      const [bRes, rRes] = await Promise.all([
+        sb.from('bookings').select('*').order('date', { ascending: false }),
+        sb.from('online_booking_requests').select('*').eq('status', 'pending').order('id', { ascending: false })
+      ]);
+
+      pendingRequests = rRes.data || [];
+      const data = bRes.data || [];
+
+      debtsCache = data.filter(row => {
+        const name = (row.customer_name || '').trim();
+        if (!name || name === 'صيانة') return false;
+        const rem = Number(row.remaining_amount);
+        const calc = Number(row.total_amount || 0) - Number(row.paid_amount || 0);
+        row._rem = !isNaN(rem) ? rem : calc;
+        return row._rem > 0;
+      });
+
+      const map = new Map();
+      data.forEach(row => {
+        const name = (row.customer_name || '').trim();
+        const phone = (row.phone_number || '').replace(/\s+/g, '');
+        if (!name || name === 'صيانة') return;
+        const key = phone.length >= 7 ? phone : name;
+        if (!map.has(key)) map.set(key, { customer_name: name, phone_number: row.phone_number || '', visits: 0, total_paid: 0, last_date: row.date || '-' });
+        const e = map.get(key);
+        e.visits += 1; e.total_paid += Number(row.paid_amount || 0);
+        if (name.length > e.customer_name.length) e.customer_name = name;
+        if (!e.phone_number && row.phone_number) e.phone_number = row.phone_number;
+        if (row.date && (e.last_date === '-' || row.date > e.last_date)) e.last_date = row.date;
+      });
+      vipCache = Array.from(map.values()).filter(c => c.visits >= 2).sort((a, b) => b.visits - a.visits);
+
+      const bReq = document.getElementById('req-nav-badge');
+      if (bReq) { bReq.innerText = pendingRequests.length; bReq.style.display = pendingRequests.length > 0 ? 'inline-flex' : 'none'; }
+      const bDebt = document.getElementById('debts-nav-badge');
+      if (bDebt) { bDebt.innerText = debtsCache.length; bDebt.style.display = debtsCache.length > 0 ? 'inline-flex' : 'none'; }
+      const bVip = document.getElementById('vip-nav-badge');
+      if (bVip) { bVip.innerText = vipCache.length; bVip.style.display = vipCache.length > 0 ? 'inline-flex' : 'none'; }
+    }
+
+    function injectAdminTopButtons() {
+      const logoutEl = Array.from(document.querySelectorAll('button')).find(el => el.innerText && el.innerText.includes('تسجيل الخروج'));
+      if (!logoutEl || !logoutEl.parentElement || document.getElementById('farm-admin-bar')) return;
+
+      const bar = document.createElement('div');
+      bar.id = 'farm-admin-bar';
+      bar.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:8px;';
+
+      bar.innerHTML = `
+        <button id="btn-public-view" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #16a34a;background:#f0fdf4;color:#15803d;font-weight:bold;font-size:12px;cursor:pointer;">🌐 صفحة الزبائن</button>
+        <button id="btn-online-reqs" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #2563eb;background:#eff6ff;color:#1d4ed8;font-weight:bold;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">📩 طلبات النت <span id="req-nav-badge" style="display:none;background:#2563eb;color:#fff;padding:1px 6px;border-radius:99px;font-size:11px;">0</span></button>
+        <button id="btn-debts-open" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #dc2626;background:#fef2f2;color:#b91c1c;font-weight:bold;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">🔔 الديون <span id="debts-nav-badge" style="display:none;background:#dc2626;color:#fff;padding:1px 6px;border-radius:99px;font-size:11px;">0</span></button>
+        <button id="btn-vip-open" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #d97706;background:#fffbeb;color:#b45309;font-weight:bold;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">⭐ VIP <span id="vip-nav-badge" style="display:none;background:#d97706;color:#fff;padding:1px 6px;border-radius:99px;font-size:11px;">0</span></button>
+        <button id="btn-settings-open" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #4b5563;background:#f3f4f6;color:#1f2937;font-weight:bold;font-size:12px;cursor:pointer;">⚙️ الإعدادات</button>
+      `;
+
+      logoutEl.parentElement.insertBefore(bar, logoutEl.parentElement.firstChild);
+
+      document.getElementById('btn-public-view').onclick = () => {
+        sessionStorage.removeItem('deenoor_admin');
+        window.location.href = window.location.pathname;
+      };
+      document.getElementById('btn-online-reqs').onclick = openOnlineRequestsModal;
+      document.getElementById('btn-debts-open').onclick = openDebtsModal;
+      document.getElementById('btn-vip-open').onclick = openVipModal;
+      document.getElementById('btn-settings-open').onclick = openSettingsModal;
+
+      refreshAnalytics();
+    }
+
+    // نافذة إعدادات المزرعة القابلة للتعديل
+    async function openSettingsModal() {
+      await loadSettings();
+      const overlay = createBaseModal('⚙️ إعدادات صفحة الحجز الإلكتروني والأسعار', '#1f2937');
+      const body = overlay.querySelector('.m-body');
+      body.innerHTML = `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:13px;">
+          <div><label>سعر الصباحي:</label><input id="set-mp" value="${settings.morning_price}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>وقت الصباحي:</label><input id="set-mt" value="${settings.morning_time}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>سعر المسائي:</label><input id="set-ep" value="${settings.evening_price}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>وقت المسائي:</label><input id="set-et" value="${settings.evening_time}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>سعر اليوم الكامل:</label><input id="set-fp" value="${settings.full_day_price}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>وقت اليوم الكامل:</label><input id="set-ft" value="${settings.full_day_time}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div style="grid-column:1/-1;"><label>رقم الماستر كارد / زين كاش:</label><input id="set-pay" value="${settings.payment_account}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>رقم واتساب الإدارة (مع 964):</label><input id="set-wa" value="${settings.admin_whatsapp}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>رمز CallMeBot API للإشعارات:</label><input id="set-api" value="${settings.callmebot_apikey || ''}" placeholder="اختياري" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div style="grid-column:1/-1;"><label>شروط المزرعة:</label><textarea id="set-rules" rows="3" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;">${settings.farm_rules}</textarea></div>
+        </div>
+        <button id="save-settings-btn" style="margin-top:14px;width:100%;padding:10px;background:#16a34a;color:#fff;border:none;border-radius:8px;font-weight:bold;cursor:pointer;">💾 حفظ الإعدادات فوراً</button>
+      `;
+      document.getElementById('save-settings-btn').onclick = async () => {
+        const updated = {
+          morning_price: document.getElementById('set-mp').value,
+          morning_time: document.getElementById('set-mt').value,
+          evening_price: document.getElementById('set-ep').value,
+          evening_time: document.getElementById('set-et').value,
+          full_day_price: document.getElementById('set-fp').value,
+          full_day_time: document.getElementById('set-ft').value,
+          payment_account: document.getElementById('set-pay').value,
+          admin_whatsapp: document.getElementById('set-wa').value,
+          callmebot_apikey: document.getElementById('set-api').value,
+          farm_rules: document.getElementById('set-rules').value
+        };
+        await sb.from('farm_settings').update(updated).eq('id', 1);
+        settings = { ...settings, ...updated };
+        alert('✅ تم حفظ الإعدادات بنجاح!');
+        overlay.remove();
+      };
+    }
+
+    // نافذة طلبات الحجز الواردة من الإنترنت واعتمادها
+    async function openOnlineRequestsModal() {
+      await refreshAnalytics();
+      const overlay = createBaseModal('📩 طلبات الحجز الإلكتروني الواردة من الإنترنت', '#1d4ed8');
+      const body = overlay.querySelector('.m-body');
+      if (pendingRequests.length === 0) {
+        body.innerHTML = '<div style="text-align:center;padding:30px;color:#666;">لا توجد طلبات حجز معلقة حالياً.</div>';
+        return;
+      }
+      body.innerHTML = pendingRequests.map(r => `
+        <div style="border:1px solid #bfdbfe;border-radius:10px;padding:12px;margin-bottom:10px;background:#eff6ff;">
+          <div style="font-weight:bold;font-size:15px;">👤 ${r.customer_name} — 📱 ${r.phone_number}</div>
+          <div style="font-size:13px;margin:4px 0;">📅 التاريخ: <strong>${r.booking_date}</strong> | ⏰ الفترة: <strong>${r.period}</strong> | 💰 العربون: <strong>${fmtIQD(r.deposit_amount)}</strong></div>
+          <div style="display:flex;gap:8px;margin:8px 0;flex-wrap:wrap;">
+            ${r.receipt_image_url ? `<a href="${r.receipt_image_url}" target="_blank" style="background:#fff;border:1px solid #16a34a;padding:4px 10px;border-radius:6px;text-decoration:none;color:#15803d;font-size:12px;font-weight:bold;">🧾 معاينة وصل الدفع</a>` : ''}
+            ${r.identity_image_url ? `<a href="${r.identity_image_url}" target="_blank" style="background:#fff;border:1px solid #2563eb;padding:4px 10px;border-radius:6px;text-decoration:none;color:#1d4ed8;font-size:12px;font-weight:bold;">🪪 معاينة الهوية</a>` : ''}
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button onclick="window._approveReq(${r.id})" style="background:#16a34a;color:#fff;border:none;padding:6px 14px;border-radius:6px;font-weight:bold;cursor:pointer;">✅ اعتماد وتثبيت في التقويم</button>
+            <button onclick="window._rejectReq(${r.id})" style="background:#dc2626;color:#fff;border:none;padding:6px 12px;border-radius:6px;font-weight:bold;cursor:pointer;">❌ رفض</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    window._approveReq = async (reqId) => {
+      const req = pendingRequests.find(x => x.id === reqId);
+      if (!req) return;
+      const pMap = { 'صباحي': 'morning', 'مسائي': 'evening', 'يوم كامل': 'full_day' };
+      const priceStr = req.period === 'صباحي' ? settings.morning_price : (req.period === 'مسائي' ? settings.evening_price : settings.full_day_price);
+      const totalNum = Number(String(priceStr).replace(/,/g, '')) || Number(req.deposit_amount) * 2;
+      const remNum = Math.max(0, totalNum - Number(req.deposit_amount || 0));
+
+      const { error } = await sb.from('bookings').insert([{
+        customer_name: req.customer_name,
+        phone_number: req.phone_number,
+        date: req.booking_date,
+        period: pMap[req.period] || req.period,
+        total_amount: totalNum,
+        paid_amount: Number(req.deposit_amount || 0),
+        remaining_amount: remNum,
+        notes: 'حجز إلكتروني معتمد'
+      }]);
+
+      if (error) return alert('خطأ في التثبيت: ' + error.message);
+
+      const parts = req.booking_date.split('-');
+      const dmy = parts.length === 3 ? `${parts[2]}-${parts[1]}-${parts[0]}` : req.booking_date;
+      await sb.from('tenant_images').insert([{
+        customer_name: req.customer_name, phone_number: req.phone_number,
+        booking_date: dmy, period: req.period,
+        image_url: req.identity_image_url || '', other_document_url: req.receipt_image_url || ''
+      }]);
+
+      await sb.from('online_booking_requests').update({ status: 'approved' }).eq('id', reqId);
+      alert('✅ تم تثبيت الحجز في التقويم وحفظ المستمسكات بنجاح!');
+      window.location.reload();
+    };
+
+    window._rejectReq = async (reqId) => {
+      if (!confirm('رفض وحذف هذا الطلب؟')) return;
+      await sb.from('online_booking_requests').delete().eq('id', reqId);
+      document.getElementById('farm-generic-modal')?.remove();
+      refreshAnalytics();
+    };
+
+    // نافذة الديون + الطباعة
+    async function openDebtsModal() {
+      await refreshAnalytics();
+      const overlay = createBaseModal('🔔 سجل الديون والمبالغ المتبقية بذمة العملاء', '#b91c1c');
+      const body = overlay.querySelector('.m-body');
+      const total = debtsCache.reduce((s, x) => s + x._rem, 0);
+      body.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;background:#fef2f2;padding:10px;border-radius:8px;margin-bottom:10px;font-weight:bold;">
+          <span>الإجمالي: <span style="color:#dc2626;">${fmtIQD(total)}</span> (${debtsCache.length} حجوزات)</span>
+          <button id="do-print-debts" style="background:#b91c1c;color:#fff;border:none;padding:6px 12px;border-radius:6px;cursor:pointer;font-weight:bold;">🖨️ طباعة الكشف</button>
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;text-align:right;">
+          <tr style="background:#f3f4f6;"><th style="padding:8px;">العميل</th><th style="padding:8px;">التاريخ</th><th style="padding:8px;">المتبقي</th><th style="padding:8px;">واتساب</th></tr>
+          ${debtsCache.map(d => {
+            const ph = (d.phone_number || '').replace(/\s+/g, '');
+            const wa = ph.startsWith('07') ? '964' + ph.slice(1) : ph.replace('+', '');
+            const msg = `مرحباً ${d.customer_name}، تذكير بالمبلغ المتبقي (${fmtIQD(d._rem)}) عن حجز مزرعة دينور بتاريخ ${d.date}.`;
+            return `<tr style="border-bottom:1px solid #eee;">
+              <td style="padding:8px;font-weight:bold;">${d.customer_name}</td>
+              <td style="padding:8px;">${d.date}</td>
+              <td style="padding:8px;color:#dc2626;font-weight:bold;">${fmtIQD(d._rem)}</td>
+              <td style="padding:8px;">${ph ? `<a href="https://wa.me{wa}?text=${encodeURIComponent(msg)}" target="_blank" style="background:#16a34a;color:#fff;padding:4px 8px;border-radius:5px;text-decoration:none;font-size:12px;">💬 تذكير</a>` : '-'}</td>
+            </tr>`;
+          }).join('')}
+        </table>
+      `;
+      document.getElementById('do-print-debts').onclick = () => window.print();
+    }
+
+    // نافذة عملاء VIP
+    async function openVipModal() {
+      await refreshAnalytics();
+      const overlay = createBaseModal('⭐ قائمة عملاء VIP والرسائل الترويجية', '#b45309');
+      const body = overlay.querySelector('.m-body');
+      body.innerHTML = `
+        <textarea id="vip-msg-box" rows="2" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid #fcd34d;border-radius:8px;margin-bottom:10px;font-family:inherit;">مرحباً {الاسم} ⭐، بصفتكم من عملاء VIP في مزرعة دينور DeeNooR، يسعدنا دعوتكم لزيارتنا مجدداً مع خصم خاص لزبائننا الدائمين 🌿</textarea>
+        <div id="vip-rows"></div>
+      `;
+      const renderRows = () => {
+        const tpl = document.getElementById('vip-msg-box').value;
+        document.getElementById('vip-rows').innerHTML = vipCache.map(v => {
+          const ph = (v.phone_number || '').replace(/\s+/g, '');
+          const wa = ph.startsWith('07') ? '964' + ph.slice(1) : ph.replace('+', '');
+          const link = `https://wa.me{wa}?text=${encodeURIComponent(tpl.replace(/\{الاسم\}/g, v.customer_name))}`;
+          return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px;border-bottom:1px solid #fef3c7;">
+            <div><strong>⭐ ${v.customer_name}</strong> <span style="color:#b45309;font-size:12px;">(${v.visits} زيارات)</span></div>
+            ${ph ? `<a href="${link}" target="_blank" style="background:#16a34a;color:#fff;padding:5px 10px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:bold;">📣 إرسال عرض</a>` : ''}
+          </div>`;
+        }).join('') || '<div style="text-align:center;color:#666;">لا يوجد عملاء بأكثر من زيارة بعد</div>';
+      };
+      document.getElementById('vip-msg-box').oninput = renderRows;
+      renderRows();
+    }
+
+    function createBaseModal(title, color) {
+      document.getElementById('farm-generic-modal')?.remove();
+      const ov = document.createElement('div');
+      ov.id = 'farm-generic-modal';
+      ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:99995;display:flex;align-items:center;justify-content:center;padding:15px;direction:rtl;font-family:inherit;';
+      ov.innerHTML = `
+        <div style="background:#fff;width:100%;max-width:780px;max-height:88vh;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;">
+          <div style="background:${color};color:#fff;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;font-weight:bold;">
+            <span>${title}</span>
+            <button id="close-gen-m" style="background:rgba(255,255,255,0.2);color:#fff;border:none;width:28px;height:28px;border-radius:6px;cursor:pointer;font-weight:bold;">×</button>
+          </div>
+          <div class="m-body" style="padding:16px;overflow-y:auto;flex:1;"></div>
+        </div>
+      `;
+      document.body.appendChild(ov);
+      ov.onclick = (e) => { if (e.target === ov || e.target.id === 'close-gen-m') ov.remove(); };
+      return ov;
+    }
+
+    // =========================================================
+    // الأرشفة التدريجية بالأشهر الأقدم + قارئ الأرشيف المحلي بدون سحابة
+    // =========================================================
+    async function injectArchiveToolsInDataTab() {
+      if (!(document.body.innerText || '').includes('إدارة البيانات') || document.getElementById('deenoor-archive-box')) return;
+      const target = Array.from(document.querySelectorAll('h2, h3, div')).find(el => el.children.length === 0 && el.innerText && el.innerText.includes('تصدير البيانات'));
+      if (!target || !target.parentElement) return;
+
+      const box = document.createElement('div');
+      box.id = 'deenoor-archive-box';
+      box.style.cssText = 'margin-top:20px;padding:16px;border:2px solid #16a34a;border-radius:12px;background:#f0fdf4;text-align:right;';
+      box.innerHTML = `
+        <h3 style="margin:0 0 8px;color:#14532d;font-size:17px;">📦 الأرشفة الذكية بالأشهر الأقدم وحماية المساحة السحابية</h3>
+        <p style="font-size:13px;color:#333;margin:0 0 12px;">يُحافظ النظام تلقائياً على أحدث شهرين في السحابة، ويتيح لك تصدير الأشهر الأقدم مع صورها لقراءتها من جهازك بدون إنترنت أو سحابة ثم تفريغها.</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+          <select id="arch-month-select" style="padding:8px 12px;border:1.5px solid #16a34a;border-radius:8px;font-size:14px;background:#fff;"><option>جاري تحميل الأشهر...</option></select>
+          <button id="arch-export-btn" type="button" style="background:#16a34a;color:#fff;border:none;padding:9px 16px;border-radius:8px;font-weight:bold;cursor:pointer;">⬇️ تنزيل أرشيف الشهر (مع الصور)</button>
+          <label for="arch-local-file" style="background:#2563eb;color:#fff;padding:9px 16px;border-radius:8px;font-weight:bold;cursor:pointer;">📂 قراءة أرشيف من الجهاز (بدون سحابة)</label>
+          <input type="file" id="arch-local-file" accept=".json" style="display:none;" />
+        </div>
+        <div id="arch-delete-zone" style="display:none;background:#fef2f2;border:1px solid #fecaca;padding:10px;border-radius:8px;margin-top:10px;">
+          <span style="font-size:13px;color:#991b1b;font-weight:bold;">⚠️ لتفريغ هذا الشهر من السحابة بعد تنزيل النسخة، اكتب كلمة (حذف): </span>
+          <input id="arch-confirm-word" placeholder="حذف" style="padding:5px 8px;border:1px solid #dc2626;border-radius:6px;width:80px;" />
+          <button id="arch-delete-btn" type="button" style="background:#dc2626;color:#fff;border:none;padding:6px 14px;border-radius:6px;font-weight:bold;cursor:pointer;">🗑️ حذف الشهر من السحابة</button>
+        </div>
+      `;
+      target.parentElement.parentElement.appendChild(box);
+
+      const { data: allB } = await sb.from('bookings').select('date').order('date', { ascending: true });
+      const monthsSet = new Set((allB || []).map(x => String(x.date || '').slice(0, 7)).filter(m => m.length === 7));
+      const allMonths = Array.from(monthsSet).sort();
+      // استثناء أحدث شهرين للحفاظ على أحدث نسخة في السحابة دائماً
+      const archivableMonths = allMonths.length > 2 ? allMonths.slice(0, allMonths.length - 2) : allMonths;
+
+      const sel = document.getElementById('arch-month-select');
+      sel.innerHTML = archivableMonths.length
+        ? archivableMonths.map(m => `<option value="${m}">شهر ${m} (الأقدم)</option>`).join('')
+        : '<option value="">لا توجد أشهر قديمة للتفريغ حالياً</option>';
+
+      document.getElementById('arch-export-btn').onclick = async () => {
+        const m = sel.value;
+        if (!m) return alert('لا يوجد شهر محدد');
+        const btn = document.getElementById('arch-export-btn');
+        btn.innerText = '⏳ جاري تجميع البيانات والصور...';
+
+        const { data: bData } = await sb.from('bookings').select('*').gte('date', `${m}-01`).lte('date', `${m}-31`);
+        const { data: iData } = await sb.from('tenant_images').select('*');
+        const mParts = m.split('-');
+        const monthImages = (iData || []).filter(img => (img.booking_date || '').endsWith(`-${mParts[1]}-${mParts[0]}`));
+
+        // تحويل الصور إلى Base64 مدمجة داخل الملف لقراءتها محلياً بدون سحابة
+        for (const imgRec of monthImages) {
+          for (const field of ['image_url', 'other_document_url']) {
+            if (imgRec[field] && imgRec[field].startsWith('http')) {
+              try {
+                const resp = await fetch(imgRec[field]);
+                const blob = await resp.blob();
+                imgRec[field + '_offline'] = await new Promise(res => {
+                  const r = new FileReader(); r.onloadend = () => res(r.result); r.readAsDataURL(blob);
+                });
+              } catch (e) {}
+            }
+          }
+        }
+
+        const backupObj = { farm: 'DeeNooR', month: m, exported_at: new Date().toISOString(), bookings: bData || [], images: monthImages };
+        const blob = new Blob([JSON.stringify(backupObj)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `DeeNooR_Archive_${m}.json`;
+        a.click();
+
+        btn.innerText = '✅ تم تنزيل الأرشيف بنجاح';
+        if (allMonths.length > 2) document.getElementById('arch-delete-zone').style.display = 'block';
+      };
+
+      document.getElementById('arch-delete-btn').onclick = async () => {
+        const m = sel.value;
+        if (document.getElementById('arch-confirm-word').value.trim() !== 'حذف') return alert('يرجى كتابة كلمة (حذف) للتأكيد');
+        await sb.from('bookings').delete().gte('date', `${m}-01`).lte('date', `${m}-31`);
+        alert(`✅ تم تفريغ حجوزات شهر ${m} من السحابة لتوفير المساحة!`);
+        window.location.reload();
+      };
+
+      // قارئ الأرشيف المحلي مباشرة من الجهاز بدون استهلاك السحابة
+      document.getElementById('arch-local-file').onchange = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const parsed = JSON.parse(ev.target.result);
+            const ov = createBaseModal(`📂 أرشيف محلي من الجهاز — شهر ${parsed.month || ''}`, '#1e40af');
+            const b = ov.querySelector('.m-body');
+            b.innerHTML = `<div style="margin-bottom:10px;font-weight:bold;color:#1e40af;">عدد الحجوزات المؤرشفة: ${(parsed.bookings || []).length} (تُقرأ من جهازك مباشرة دون السحابة)</div>` +
+              (parsed.bookings || []).map(bk => {
+                const imgs = (parsed.images || []).filter(im => im.customer_name === bk.customer_name);
+                return `<div style="border:1px solid #ddd;border-radius:8px;padding:10px;margin-bottom:8px;">
+                  <div><strong>${bk.customer_name}</strong> | 📱 ${bk.phone_number || '-'} | 📅 ${bk.date} | 💰 المدفوع: ${fmtIQD(bk.paid_amount)}</div>
+                  <div style="display:flex;gap:8px;margin-top:6px;">
+                    ${imgs.map(im => `
+                      ${im.image_url_offline ? `<img src="${im.image_url_offline}" style="width:70px;height:70px;object-fit:cover;border-radius:6px;border:1px solid #ccc;">` : ''}
+                      ${im.other_document_url_offline ? `<img src="${im.other_document_url_offline}" style="width:70px;height:70px;object-fit:cover;border-radius:6px;border:1px solid #ccc;">` : ''}
+                    `).join('')}
+                  </div>
+                </div>`;
+              }).join('');
+          } catch (err) { alert('ملف الأرشيف غير صالح'); }
+        };
+        reader.readAsText(file);
+      };
+    }
+
+    // =========================================================
+    // رفع الصور المضغوطة وعرضها في نافذة الحجز وبحث العملاء
+    // =========================================================
+    function handleBookingModalAndSearch() {
+      const actionBtn = Array.from(document.querySelectorAll('button')).find(b => ['حفظ', 'تحديث'].includes((b.innerText || '').trim()));
+      if (actionBtn) {
+        let modal = actionBtn.parentElement;
+        for (let i = 0; i < 12 && modal; i++) {
+          if ((modal.innerText || '').includes('حجز جديد') || (modal.innerText || '').includes('تعديل الحجز')) break;
+          modal = modal.parentElement;
+        }
+        if (modal && !modal.querySelector('#tenant-photo-box')) {
+          const box = document.createElement('div');
+          box.id = 'tenant-photo-box';
+          box.style.cssText = 'margin:10px 0;padding:10px;border:1.5px dashed #16a34a;border-radius:10px;background:#f0fdf4;display:grid;grid-template-columns:1fr 1fr;gap:8px;';
+          box.innerHTML = `
+            <div style="background:#fff;padding:8px;border-radius:8px;text-align:center;border:1px solid #bbf7d0;">
+              <label for="f-doc1" style="background:#16a34a;color:#fff;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:bold;display:block;">📷 صورة الهوية (مضغوطة)</label>
+              <input type="file" id="f-doc1" accept="image/*" style="display:none;">
+              <div id="st-doc1" style="font-size:11px;color:#666;margin-top:4px;">لا توجد صورة</div>
+              <img id="pr-doc1" style="display:none;width:75px;height:75px;object-fit:cover;margin:6px auto 0;border-radius:6px;cursor:pointer;">
+            </div>
+            <div style="background:#fff;padding:8px;border-radius:8px;text-align:center;border:1px solid #bfdbfe;">
+              <label for="f-doc2" style="background:#2563eb;color:#fff;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:bold;display:block;">📄 مستمسك / وصل آخر</label>
+              <input type="file" id="f-doc2" accept="image/*" style="display:none;">
+              <div id="st-doc2" style="font-size:11px;color:#666;margin-top:4px;">لا توجد صورة</div>
+              <img id="pr-doc2" style="display:none;width:75px;height:75px;object-fit:cover;margin:6px auto 0;border-radius:6px;cursor:pointer;">
+            </div>
+          `;
+          actionBtn.parentElement.parentElement.insertBefore(box, actionBtn.parentElement);
+
+          const getInfo = () => {
+            const inps = Array.from(modal.querySelectorAll('input:not([type="file"])'));
+            const txt = modal.innerText || '';
+            const m = txt.match(/(\d{2}-\d{2}-\d{4})/);
+            const per = txt.includes('صباحي') ? 'صباحي' : (txt.includes('مسائي') ? 'مسائي' : 'يوم كامل');
+            return { customer_name: inps[0]?.value.trim() || '', phone_number: inps[1]?.value.trim() || '', booking_date: m ? m[1] : '', period: per };
+          };
+
+          const loadImgs = async () => {
+            const info = getInfo();
+            let q = sb.from('tenant_images').select('*').order('id', { ascending: false }).limit(1);
+            if (info.booking_date && info.period) q = q.eq('booking_date', info.booking_date).eq('period', info.period);
+            else if (info.customer_name) q = q.ilike('customer_name', `%${info.customer_name}%`);
+            const { data } = await q;
+            if (data && data[0]) {
+              if (data[0].image_url) { const p = box.querySelector('#pr-doc1'); p.src = data[0].image_url; p.style.display = 'block'; p.onclick = () => window.open(data[0].image_url, '_blank'); box.querySelector('#st-doc1').innerText = '✅ محفوظة'; }
+              if (data[0].other_document_url) { const p = box.querySelector('#pr-doc2'); p.src = data[0].other_document_url; p.style.display = 'block'; p.onclick = () => window.open(data[0].other_document_url, '_blank'); box.querySelector('#st-doc2').innerText = '✅ محفوظة'; }
+            }
+          };
+          setTimeout(loadImgs, 300);
+
+          const upSlot = async (file, col, stId, prId) => {
+            if (!file) return;
+            const st = box.querySelector(stId);
+            st.innerText = '⏳ ضغط ورفع...';
+            const comp = await compressImage(file);
+            const fn = `${col}_${Date.now()}.jpg`;
+            const { error } = await sb.storage.from('farm-images').upload(fn, comp);
+            if (error) { st.innerText = '❌ خطأ'; return; }
+            const { data } = sb.storage.from('farm-images').getPublicUrl(fn);
+            const info = getInfo();
+            const { data: ex } = await sb.from('tenant_images').select('id').eq('booking_date', info.booking_date).eq('period', info.period).limit(1);
+            if (ex && ex[0]) await sb.from('tenant_images').update({ [col]: data.publicUrl, customer_name: info.customer_name }).eq('id', ex[0].id);
+            else await sb.from('tenant_images').insert([{ ...info, [col]: data.publicUrl }]);
+            const p = box.querySelector(prId); p.src = data.publicUrl; p.style.display = 'block'; p.onclick = () => window.open(data.publicUrl, '_blank');
+            st.innerText = '✅ محفوظة ومضغوطة';
+          };
+
+          box.querySelector('#f-doc1').onchange = (e) => upSlot(e.target.files[0], 'image_url', '#st-doc1', '#pr-doc1');
+          box.querySelector('#f-doc2').onchange = (e) => upSlot(e.target.files[0], 'other_document_url', '#st-doc2', '#pr-doc2');
+        }
+      }
+    }
+
+    const obs = new MutationObserver(() => {
+      injectAdminTopButtons();
+      injectArchiveToolsInDataTab();
+      handleBookingModalAndSearch();
+    });
+    obs.observe(document.body, { childList: true, subtree: true });
+    setInterval(() => { injectAdminTopButtons(); injectArchiveToolsInDataTab(); }, 1000);
+  }
+})();
