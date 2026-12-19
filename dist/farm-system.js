@@ -21,7 +21,10 @@
       payment_account: 'يرجى التواصل لمعرفة رقم الدفع',
       admin_whatsapp: '9647808860105',
       callmebot_apikey: '',
-      farm_rules: '• الحفاظ على نظافة المزرعة والمسبح.\n• تثبيت الحجز يتم بعد تحويل نصف المبلغ.'
+      farm_rules: '• الحفاظ على نظافة المزرعة والمسبح.\n• تثبيت الحجز يتم بعد تحويل نصف المبلغ.',
+      admin_username: 'admin',
+      admin_password: 'deenoor2026',
+      recovery_code: ''
     };
 
     let debtsCache = [], vipCache = [], pendingRequests = [];
@@ -72,34 +75,24 @@
       return settings;
     }
 
-    async function notifyAdminWhatsApp(req) {
+    async function sendWhatsAppAlert(textMsg) {
       await loadSettings();
-      const dateWithDay = formatWithDayName(req.booking_date);
-      const text = `🌿 طلب حجز إلكتروني جديد - مزرعة دينور DeeNooR\n👤 الاسم: ${req.customer_name}\n📱 الهاتف: ${req.phone_number}\n📅 التاريخ: ${dateWithDay}\n⏰ الفترة: ${req.period}\n💰 العربون: ${fmtIQD(req.deposit_amount)}\n🧾 وصل الدفع: ${req.receipt_image_url || 'لا يوجد'}`;
       if (settings.callmebot_apikey && settings.admin_whatsapp) {
         const cleanPhone = normalizeIraqPhone(settings.admin_whatsapp);
-        const apiUrl = 'https://api.' + 'callmebot.com' + '/whatsapp.php?phone=' + cleanPhone + '&text=' + encodeURIComponent(text) + '&apikey=' + encodeURIComponent(settings.callmebot_apikey.trim());
+        const apiUrl = 'https://api.' + 'callmebot.com' + '/whatsapp.php?phone=' + cleanPhone + '&text=' + encodeURIComponent(textMsg) + '&apikey=' + encodeURIComponent(settings.callmebot_apikey.trim());
         fetch(apiUrl, { mode: 'no-cors' }).catch(() => {});
       }
-      return text;
+      return textMsg;
     }
 
-    // قفل الأمان: الدخول للإدارة فقط عبر ?admin=1 مع إدخال الرمز السري 2026
-    const ADMIN_PASSCODE = '2026';
-    const urlHasAdmin = window.location.search.includes('admin=1');
-    let isAdminUnlocked = sessionStorage.getItem('deenoor_admin_unlocked') === '1';
-
-    if (urlHasAdmin && !isAdminUnlocked) {
-      const entered = prompt('🔐 منطقة محمية لإدارة مزرعة دينور — أدخل الرمز السري:');
-      if (entered === ADMIN_PASSCODE) {
-        sessionStorage.setItem('deenoor_admin_unlocked', '1');
-        isAdminUnlocked = true;
-      } else {
-        alert('❌ الرمز السري غير صحيح!');
-        window.location.href = window.location.pathname;
-        return;
-      }
+    async function notifyAdminWhatsApp(req) {
+      const dateWithDay = formatWithDayName(req.booking_date);
+      const text = `🌿 طلب حجز إلكتروني جديد - مزرعة دينور DeeNooR\n👤 الاسم: ${req.customer_name}\n📱 الهاتف: ${req.phone_number}\n📅 التاريخ: ${dateWithDay}\n⏰ الفترة: ${req.period}\n💰 العربون: ${fmtIQD(req.deposit_amount)}\n🧾 وصل الدفع: ${req.receipt_image_url || 'لا يوجد'}`;
+      return await sendWhatsAppAlert(text);
     }
+
+    // التحقق من حالة جلسة الإدارة
+    const isAdminUnlocked = sessionStorage.getItem('deenoor_admin_unlocked') === '1';
 
     if (!isAdminUnlocked) {
       document.title = 'مزرعة دينور DeeNooR ترحب بكم';
@@ -107,6 +100,161 @@
       return;
     }
 
+    // =========================================================
+    // نافذة تسجيل دخول الإدارة (يوزر + باسوورد + رمز تحقق + بصمة + استعادة)
+    // =========================================================
+    async function openAdminLoginModal() {
+      await loadSettings();
+      document.getElementById('deenoor-login-modal')?.remove();
+
+      let currentOtp = String(Math.floor(1000 + Math.random() * 9000));
+      const hasBiometric = !!localStorage.getItem('deenoor_biometric_cred');
+
+      const ov = document.createElement('div');
+      ov.id = 'deenoor-login-modal';
+      ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:99999;display:flex;align-items:center;justify-content:center;padding:15px;direction:rtl;font-family:Tahoma,Arial,sans-serif;';
+      ov.innerHTML = `
+        <div style="background:#fff;width:100%;max-width:420px;border-radius:16px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,0.35);">
+          <div style="background:linear-gradient(135deg,#14532d,#166534);color:#fff;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;">
+            <div style="font-weight:bold;font-size:17px;">🔐 بوابة دخول إدارة مزرعة دينور</div>
+            <button id="close-login-m" style="background:rgba(255,255,255,0.2);color:#fff;border:none;width:30px;height:30px;border-radius:8px;cursor:pointer;font-weight:bold;">×</button>
+          </div>
+
+          <!-- شاشة تسجيل الدخول -->
+          <div id="login-view-box" style="padding:20px;">
+            <div style="margin-bottom:12px;">
+              <label style="display:block;font-weight:bold;font-size:13px;margin-bottom:4px;">اسم المستخدم (Username):</label>
+              <input type="text" id="adm-user" placeholder="أدخل اسم المستخدم" style="width:100%;box-sizing:border-box;padding:10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:14px;" />
+            </div>
+            <div style="margin-bottom:12px;">
+              <label style="display:block;font-weight:bold;font-size:13px;margin-bottom:4px;">كلمة المرور (Password):</label>
+              <input type="password" id="adm-pass" placeholder="••••••••" style="width:100%;box-sizing:border-box;padding:10px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:14px;" />
+            </div>
+            <div style="margin-bottom:14px;background:#f8fafc;border:1px solid #e2e8f0;padding:10px;border-radius:8px;">
+              <label style="display:block;font-weight:bold;font-size:13px;margin-bottom:6px;">🛡️ رمز التحقق الأمني: <span id="otp-display" style="background:#14532d;color:#fff;padding:2px 10px;border-radius:6px;letter-spacing:3px;font-size:15px;">${currentOtp}</span></label>
+              <input type="text" id="adm-otp" placeholder="اكتب الرمز الظاهر أعلاه" maxlength="4" style="width:100%;box-sizing:border-box;padding:8px;border:1.5px solid #cbd5e1;border-radius:8px;font-size:14px;text-align:center;letter-spacing:4px;" />
+            </div>
+
+            <button id="adm-login-submit" type="button" style="width:100%;padding:12px;background:#16a34a;color:#fff;border:none;border-radius:10px;font-size:15px;font-weight:bold;cursor:pointer;margin-bottom:10px;">🔓 تسجيل الدخول للإدارة</button>
+
+            ${hasBiometric ? `<button id="adm-bio-btn" type="button" style="width:100%;padding:11px;background:#1e40af;color:#fff;border:none;border-radius:10px;font-size:14px;font-weight:bold;cursor:pointer;margin-bottom:10px;">👆 / 😊 الدخول ببصمة الوجه أو الإصبع</button>` : ''}
+
+            <div style="text-align:center;margin-top:6px;">
+              <button id="go-forgot-btn" type="button" style="background:none;border:none;color:#b45309;font-size:13px;font-weight:bold;cursor:pointer;text-decoration:underline;">🔑 نسيت كلمة المرور؟ استعادة الحساب</button>
+            </div>
+          </div>
+
+          <!-- شاشة استعادة كلمة المرور -->
+          <div id="forgot-view-box" style="display:none;padding:20px;">
+            <div style="font-weight:bold;color:#92400e;font-size:14px;margin-bottom:10px;">📲 استعادة كلمة المرور عبر واتساب الإدارة</div>
+            <p style="font-size:12px;color:#555;margin:0 0 12px;">اضغط الزر أدناه لتوليد رمز استعادة مكون من 6 أرقام وإرساله إلى رقم واتساب الإدارة المسجل.</p>
+            <button id="send-rec-code-btn" type="button" style="width:100%;padding:10px;background:#d97706;color:#fff;border:none;border-radius:8px;font-weight:bold;cursor:pointer;margin-bottom:12px;">📤 إرسال رمز الاستعادة إلى واتساب الإدارة</button>
+            <div id="rec-wa-link-area" style="margin-bottom:10px;text-align:center;"></div>
+
+            <div style="margin-bottom:10px;">
+              <label style="display:block;font-weight:bold;font-size:12px;margin-bottom:3px;">رمز الاستعادة (6 أرقام):</label>
+              <input type="text" id="rec-code-input" placeholder="أدخل الرمز المكون من 6 أرقام" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid #ccc;border-radius:6px;" />
+            </div>
+            <div style="margin-bottom:12px;">
+              <label style="display:block;font-weight:bold;font-size:12px;margin-bottom:3px;">كلمة المرور الجديدة:</label>
+              <input type="password" id="rec-new-pass" placeholder="اكتب كلمة المرور الجديدة" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid #ccc;border-radius:6px;" />
+            </div>
+            <button id="confirm-reset-btn" type="button" style="width:100%;padding:10px;background:#16a34a;color:#fff;border:none;border-radius:8px;font-weight:bold;cursor:pointer;margin-bottom:8px;">✅ حفظ كلمة المرور الجديدة</button>
+            <button id="back-to-login-btn" type="button" style="width:100%;padding:8px;background:#f3f4f6;color:#333;border:none;border-radius:8px;font-size:12px;cursor:pointer;">↩ العودة لتسجيل الدخول</button>
+          </div>
+        </div>
+      `;
+
+      document.body.appendChild(ov);
+      ov.onclick = (e) => { if (e.target === ov || e.target.id === 'close-login-m') ov.remove(); };
+
+      document.getElementById('adm-login-submit').onclick = () => {
+        const u = document.getElementById('adm-user').value.trim();
+        const p = document.getElementById('adm-pass').value.trim();
+        const o = document.getElementById('adm-otp').value.trim();
+
+        if (o !== currentOtp) {
+          alert('❌ رمز التحقق غير صحيح!');
+          currentOtp = String(Math.floor(1000 + Math.random() * 9000));
+          document.getElementById('otp-display').innerText = currentOtp;
+          document.getElementById('adm-otp').value = '';
+          return;
+        }
+
+        if (u === (settings.admin_username || 'admin') && p === (settings.admin_password || 'deenoor2026')) {
+          sessionStorage.setItem('deenoor_admin_unlocked', '1');
+          window.location.reload();
+        } else {
+          alert('❌ اسم المستخدم أو كلمة المرور غير صحيحة!');
+        }
+      };
+
+      // الدخول بالبصمة (WebAuthn Biometric)
+      const bioBtn = document.getElementById('adm-bio-btn');
+      if (bioBtn) {
+        bioBtn.onclick = async () => {
+          try {
+            const challenge = new Uint8Array(32);
+            window.crypto.getRandomValues(challenge);
+            const credIdB64 = localStorage.getItem('deenoor_biometric_cred');
+            const rawId = Uint8Array.from(atob(credIdB64), c => c.charCodeAt(0));
+            const assertion = await navigator.credentials.get({
+              publicKey: {
+                challenge,
+                allowCredentials: [{ id: rawId, type: 'public-key' }],
+                userVerification: 'required',
+                timeout: 60000
+              }
+            });
+            if (assertion) {
+              sessionStorage.setItem('deenoor_admin_unlocked', '1');
+              window.location.reload();
+            }
+          } catch (err) {
+            alert('⚠️ تعذر التحقق بالبصمة، يرجى الدخول باسم المستخدم وكلمة المرور.');
+          }
+        };
+      }
+
+      // التنقل إلى شاشة استعادة الباسوورد
+      document.getElementById('go-forgot-btn').onclick = () => {
+        document.getElementById('login-view-box').style.display = 'none';
+        document.getElementById('forgot-view-box').style.display = 'block';
+      };
+      document.getElementById('back-to-login-btn').onclick = () => {
+        document.getElementById('forgot-view-box').style.display = 'none';
+        document.getElementById('login-view-box').style.display = 'block';
+      };
+
+      document.getElementById('send-rec-code-btn').onclick = async () => {
+        const code = String(Math.floor(100000 + Math.random() * 900000));
+        await sb.from('farm_settings').update({ recovery_code: code }).eq('id', 1);
+        settings.recovery_code = code;
+        const msg = `🔐 رمز استعادة كلمة مرور إدارة مزرعة دينور هو: ${code}`;
+        await sendWhatsAppAlert(msg);
+        const waPhone = normalizeIraqPhone(settings.admin_whatsapp);
+        const waHref = 'https://' + 'wa.me/' + waPhone + '?text=' + encodeURIComponent(msg);
+        document.getElementById('rec-wa-link-area').innerHTML = `
+          <div style="font-size:12px;color:#15803d;font-weight:bold;margin-bottom:6px;">✅ تم توليد الرمز وإرساله عبر التنبيه التلقائي!</div>
+          <a href="${waHref}" target="_blank" style="display:inline-block;background:#16a34a;color:#fff;padding:6px 12px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:bold;">📲 استلام الرمز على واتساب الإدارة</a>
+        `;
+      };
+
+      document.getElementById('confirm-reset-btn').onclick = async () => {
+        const enteredCode = document.getElementById('rec-code-input').value.trim();
+        const newPass = document.getElementById('rec-new-pass').value.trim();
+        await loadSettings();
+        if (!enteredCode || enteredCode !== settings.recovery_code) return alert('❌ رمز الاستعادة غير صحيح!');
+        if (newPass.length < 4) return alert('⚠️ يرجى كتابة كلمة مرور جديدة من 4 أحرف على الأقل.');
+        await sb.from('farm_settings').update({ admin_password: newPass, recovery_code: '' }).eq('id', 1);
+        alert('✅ تم تغيير كلمة المرور بنجاح! يمكنك الآن تسجيل الدخول.');
+        document.getElementById('back-to-login-btn').click();
+      };
+    }
+
+    // =========================================================
+    // واجهة الزبائن العامة (مزرعة دينور DeeNooR ترحب بكم)
+    // =========================================================
     async function renderPublicBookingPortal() {
       await loadSettings();
       const root = document.getElementById('root');
@@ -126,9 +274,12 @@
       let selectedISO = todayISO;
 
       portal.innerHTML = `
-        <div style="background:linear-gradient(135deg,#14532d,#166534);color:white;padding:18px 20px;text-align:center;box-shadow:0 4px 12px rgba(0,0,0,0.15);">
-          <h1 style="margin:0;font-size:22px;">🌿 مزرعة دينور DeeNooR ترحب بكم</h1>
-          <p style="margin:4px 0 0;font-size:13px;opacity:0.9;">الاستعلام عن الأيام المتاحة وتثبيت الحجز الإلكتروني</p>
+        <div style="background:linear-gradient(135deg,#14532d,#166534);color:white;padding:18px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;box-shadow:0 4px 12px rgba(0,0,0,0.15);">
+          <div>
+            <h1 style="margin:0;font-size:22px;">🌿 مزرعة دينور DeeNooR ترحب بكم</h1>
+            <p style="margin:4px 0 0;font-size:13px;opacity:0.9;">الاستعلام عن الأيام المتاحة وتثبيت الحجز الإلكتروني</p>
+          </div>
+          <button id="open-admin-login-btn" type="button" style="background:rgba(255,255,255,0.16);color:white;border:1px solid rgba(255,255,255,0.35);padding:7px 14px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:bold;">🔐 الإدارة</button>
         </div>
 
         <div style="max-width:820px;margin:20px auto;padding:0 15px;">
@@ -230,6 +381,8 @@
 
       document.body.appendChild(portal);
 
+      document.getElementById('open-admin-login-btn').onclick = openAdminLoginModal;
+
       const availBox = document.getElementById('pub-availability-box');
       const periodSelect = document.getElementById('pub-period');
       const submitBtn = document.getElementById('pub-submit-btn');
@@ -288,9 +441,7 @@
         const firstDay = new Date(viewYear, viewMonth, 1).getDay();
         const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
 
-        for (let i = 0; i < firstDay; i++) {
-          html += `<div></div>`;
-        }
+        for (let i = 0; i < firstDay; i++) html += `<div></div>`;
 
         for (let day = 1; day <= daysInMonth; day++) {
           const mStr = String(viewMonth + 1).padStart(2, '0');
@@ -300,21 +451,19 @@
           const st = getDayBookingState(iso);
           const isSelected = iso === selectedISO;
 
-          let bg = '#dcfce7', border = '#86efac', color = '#14532d', statusTxt = 'متاح', cursor = 'pointer';
+          let bg = '#dcfce7', border = '#86efac', color = '#14532d', statusTxt = 'متاح';
           if (isPast) {
-            bg = '#f3f4f6'; border = '#e5e7eb'; color = '#9ca3af'; statusTxt = 'منتهي'; cursor = 'pointer';
+            bg = '#f3f4f6'; border = '#e5e7eb'; color = '#9ca3af'; statusTxt = 'منتهي';
           } else if (st.hasFull) {
-            bg = '#fee2e2'; border = '#fca5a5'; color = '#991b1b'; statusTxt = 'محجوز'; cursor = 'pointer';
+            bg = '#fee2e2'; border = '#fca5a5'; color = '#991b1b'; statusTxt = 'محجوز';
           } else if (st.hasMorn || st.hasEve) {
             bg = '#fef3c7'; border = '#fcd34d'; color = '#92400e'; statusTxt = st.hasMorn ? 'متاح مسائي' : 'متاح صباحي';
           }
 
-          if (isSelected) {
-            border = '2.5px solid #111827';
-          }
+          if (isSelected) border = '2.5px solid #111827';
 
           html += `
-            <div data-iso="${iso}" data-past="${isPast ? '1' : '0'}" style="background:${bg};border:${border};color:${color};border-radius:8px;padding:7px 2px;cursor:${cursor};user-select:none;">
+            <div data-iso="${iso}" data-past="${isPast ? '1' : '0'}" style="background:${bg};border:${border};color:${color};border-radius:8px;padding:7px 2px;cursor:pointer;user-select:none;">
               <div style="font-weight:bold;font-size:14px;">${day}</div>
               <div style="font-size:10px;margin-top:2px;">${statusTxt}</div>
             </div>
@@ -337,14 +486,8 @@
         });
       }
 
-      document.getElementById('cal-prev-m').onclick = () => {
-        viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; }
-        renderCalendarGrid();
-      };
-      document.getElementById('cal-next-m').onclick = () => {
-        viewMonth++; if (viewMonth > 11) { viewMonth = 0; viewYear++; }
-        renderCalendarGrid();
-      };
+      document.getElementById('cal-prev-m').onclick = () => { viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; } renderCalendarGrid(); };
+      document.getElementById('cal-next-m').onclick = () => { viewMonth++; if (viewMonth > 11) { viewMonth = 0; viewYear++; } renderCalendarGrid(); };
 
       updateSelectedDayUI(selectedISO);
 
@@ -428,7 +571,7 @@
       });
     }
     // =========================================================
-    // لوحة تحكم الإدارة (جميع الميزات المتكاملة + القفل الأمني)
+    // لوحة تحكم الإدارة (جميع الميزات + تغيير اليوزر والباسوورد + البصمة)
     // =========================================================
     loadSettings();
 
@@ -486,7 +629,7 @@
         <button id="btn-online-reqs" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #2563eb;background:#eff6ff;color:#1d4ed8;font-weight:bold;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">📩 طلبات النت <span id="req-nav-badge" style="display:none;background:#2563eb;color:#fff;padding:1px 6px;border-radius:99px;font-size:11px;">0</span></button>
         <button id="btn-debts-open" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #dc2626;background:#fef2f2;color:#b91c1c;font-weight:bold;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">🔔 الديون <span id="debts-nav-badge" style="display:none;background:#dc2626;color:#fff;padding:1px 6px;border-radius:99px;font-size:11px;">0</span></button>
         <button id="btn-vip-open" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #d97706;background:#fffbeb;color:#b45309;font-weight:bold;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">⭐ VIP <span id="vip-nav-badge" style="display:none;background:#d97706;color:#fff;padding:1px 6px;border-radius:99px;font-size:11px;">0</span></button>
-        <button id="btn-settings-open" type="button" style="padding:5px 11px;border-radius:7px;border:1.5px solid #374151;background:#e5e7eb;color:#111827;font-weight:bold;font-size:12px;cursor:pointer;">⚙️ الضبط والأسعار</button>
+        <button id="btn-settings-open" type="button" style="padding:5px 11px;border-radius:7px;border:1.5px solid #374151;background:#e5e7eb;color:#111827;font-weight:bold;font-size:12px;cursor:pointer;">⚙️ الضبط والأمان</button>
       `;
 
       logoutEl.parentElement.insertBefore(bar, logoutEl.parentElement.firstChild);
@@ -505,25 +648,65 @@
 
     async function openSettingsModal() {
       await loadSettings();
-      const overlay = createBaseModal('⚙️ إعدادات صفحة الحجز الإلكتروني والأسعار', '#1f2937');
+      const overlay = createBaseModal('⚙️ إعدادات المزرعة والأسعار والأمان', '#1f2937');
       const body = overlay.querySelector('.m-body');
       body.innerHTML = `
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:13px;">
-          <div><label>سعر الصباحي:</label><input id="set-mp" value="${settings.morning_price}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>وقت الصباحي:</label><input id="set-mt" value="${settings.morning_time}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>سعر المسائي:</label><input id="set-ep" value="${settings.evening_price}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>وقت المسائي:</label><input id="set-et" value="${settings.evening_time}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>سعر اليوم الكامل:</label><input id="set-fp" value="${settings.full_day_price}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>وقت اليوم الكامل:</label><input id="set-ft" value="${settings.full_day_time}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div style="grid-column:1/-1;"><label>رقم الماستر كارد / زين كاش:</label><input id="set-pay" value="${settings.payment_account}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>رقم واتساب الإدارة:</label><input id="set-wa" value="${settings.admin_whatsapp}" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>رمز CallMeBot API للإشعارات:</label><input id="set-api" value="${settings.callmebot_apikey || ''}" placeholder="اختياري" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div style="grid-column:1/-1;"><label>شروط المزرعة العامة:</label><textarea id="set-rules" rows="3" style="width:100%;padding:7px;border:1px solid #ccc;border-radius:6px;">${String(settings.farm_rules || '').replace(/\\n/g, '\n')}</textarea></div>
+        <div style="background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;padding:10px;margin-bottom:12px;">
+          <div style="font-weight:bold;color:#92400e;font-size:13px;margin-bottom:8px;">🔐 إعدادات دخول الإدارة والبصمة:</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:13px;margin-bottom:8px;">
+            <div><label>اسم المستخدم (Username):</label><input id="set-adm-u" value="${settings.admin_username || 'admin'}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+            <div><label>كلمة المرور (Password):</label><input id="set-adm-p" value="${settings.admin_password || 'deenoor2026'}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+          </div>
+          <button id="register-bio-btn" type="button" style="background:#1e40af;color:#fff;border:none;padding:7px 14px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer;">👆 / 😊 تفعيل بصمة الوجه أو الإصبع لهذا الجهاز</button>
         </div>
-        <button id="save-settings-btn" style="margin-top:14px;width:100%;padding:10px;background:#16a34a;color:#fff;border:none;border-radius:8px;font-weight:bold;cursor:pointer;">💾 حفظ الإعدادات فوراً</button>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:13px;">
+          <div><label>سعر الصباحي:</label><input id="set-mp" value="${settings.morning_price}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>وقت الصباحي:</label><input id="set-mt" value="${settings.morning_time}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>سعر المسائي:</label><input id="set-ep" value="${settings.evening_price}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>وقت المسائي:</label><input id="set-et" value="${settings.evening_time}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>سعر اليوم الكامل:</label><input id="set-fp" value="${settings.full_day_price}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>وقت اليوم الكامل:</label><input id="set-ft" value="${settings.full_day_time}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div style="grid-column:1/-1;"><label>رقم الماستر كارد / زين كاش:</label><input id="set-pay" value="${settings.payment_account}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>رقم واتساب الإدارة:</label><input id="set-wa" value="${settings.admin_whatsapp}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>رمز CallMeBot API للإشعارات:</label><input id="set-api" value="${settings.callmebot_apikey || ''}" placeholder="اختياري" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div style="grid-column:1/-1;"><label>شروط المزرعة العامة:</label><textarea id="set-rules" rows="3" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;">${String(settings.farm_rules || '').replace(/\\n/g, '\n')}</textarea></div>
+        </div>
+        <button id="save-settings-btn" style="margin-top:14px;width:100%;padding:10px;background:#16a34a;color:#fff;border:none;border-radius:8px;font-weight:bold;cursor:pointer;">💾 حفظ جميع الإعدادات فوراً</button>
       `;
+
+      // تسجيل بصمة الوجه / الإصبع على الجهاز الحالي
+      document.getElementById('register-bio-btn').onclick = async () => {
+        try {
+          if (!window.PublicKeyCredential) return alert('⚠️ هذا المتصفح لا يدعم البصمة.');
+          const challenge = new Uint8Array(32);
+          window.crypto.getRandomValues(challenge);
+          const userId = new Uint8Array(16);
+          window.crypto.getRandomValues(userId);
+          const cred = await navigator.credentials.create({
+            publicKey: {
+              challenge,
+              rp: { name: 'مزرعة دينور DeeNooR' },
+              user: { id: userId, name: 'admin@deenoor', displayName: 'إدارة مزرعة دينور' },
+              pubKeyCredParams: [{ alg: -7, type: 'public-key' }, { alg: -257, type: 'public-key' }],
+              authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required' },
+              timeout: 60000
+            }
+          });
+          if (cred && cred.rawId) {
+            const b64 = btoa(String.fromCharCode(...new Uint8Array(cred.rawId)));
+            localStorage.setItem('deenoor_biometric_cred', b64);
+            alert('✅ تم تسجيل بصمة الوجه / الإصبع لهذا الجهاز بنجاح! يمكنك الدخول بها مباشرة في المرات القادمة.');
+          }
+        } catch (err) {
+          alert('⚠️ تعذر تفعيل البصمة على هذا الجهاز: ' + err.message);
+        }
+      };
+
       document.getElementById('save-settings-btn').onclick = async () => {
         const updated = {
+          admin_username: document.getElementById('set-adm-u').value.trim() || 'admin',
+          admin_password: document.getElementById('set-adm-p').value.trim() || 'deenoor2026',
           morning_price: document.getElementById('set-mp').value,
           morning_time: document.getElementById('set-mt').value,
           evening_price: document.getElementById('set-ep').value,
@@ -537,7 +720,7 @@
         };
         await sb.from('farm_settings').update(updated).eq('id', 1);
         settings = { ...settings, ...updated };
-        alert('✅ تم حفظ الإعدادات بنجاح!');
+        alert('✅ تم حفظ جميع الإعدادات وبيانات الدخول بنجاح!');
         overlay.remove();
       };
     }
