@@ -152,7 +152,7 @@
             <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-bottom:10px;font-weight:bold;">
               <span style="color:#15803d;">🟢 متاح بالكامل</span>
               <span style="color:#b45309;">🟡 متاح فترة واحدة</span>
-              <span style="color:#dc2626;">🔴 محجوز بالكامل (مقفل)</span>
+              <span style="color:#dc2626;">🔴 محجوز بالكامل</span>
             </div>
 
             <div id="pub-calendar-grid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center;"></div>
@@ -245,24 +245,27 @@
         if (st.hasFull) {
           availBox.style.background = '#fef2f2'; availBox.style.borderColor = '#dc2626'; availBox.style.color = '#b91c1c';
           availBox.innerText = `❌ عذراً، هذا التاريخ (${labelWithDay}) محجوز بالكامل ولا يمكن الحجز عليه`;
-          Array.from(periodSelect.options).forEach(opt => opt.disabled = true);
-          submitBtn.disabled = true; submitBtn.style.opacity = '0.5'; submitBtn.style.cursor = 'not-allowed';
+          submitBtn.style.background = '#dc2626';
+          submitBtn.innerText = '⛔ هذا التاريخ محجوز مسبقاً (اضغط لاختيار يوم آخر)';
         } else if (st.hasMorn) {
           availBox.style.background = '#fffbeb'; availBox.style.borderColor = '#f59e0b'; availBox.style.color = '#b45309';
           availBox.innerText = `⚠️ (${labelWithDay}) — الصباحي محجوز، متاح: الفترة المسائية فقط`;
           periodSelect.options[0].disabled = true; periodSelect.options[2].disabled = true;
           periodSelect.value = 'مسائي';
-          submitBtn.disabled = false; submitBtn.style.opacity = '1'; submitBtn.style.cursor = 'pointer';
+          submitBtn.style.background = '#16a34a';
+          submitBtn.innerText = '✅ إرسال وتثبيت طلب الحجز';
         } else if (st.hasEve) {
           availBox.style.background = '#fffbeb'; availBox.style.borderColor = '#f59e0b'; availBox.style.color = '#b45309';
           availBox.innerText = `⚠️ (${labelWithDay}) — المسائي محجوز، متاح: الفترة الصباحية فقط`;
           periodSelect.options[1].disabled = true; periodSelect.options[2].disabled = true;
           periodSelect.value = 'صباحي';
-          submitBtn.disabled = false; submitBtn.style.opacity = '1'; submitBtn.style.cursor = 'pointer';
+          submitBtn.style.background = '#16a34a';
+          submitBtn.innerText = '✅ إرسال وتثبيت طلب الحجز';
         } else {
           availBox.style.background = '#f0fdf4'; availBox.style.borderColor = '#16a34a'; availBox.style.color = '#166534';
           availBox.innerText = `✅ (${labelWithDay}) — متاح بالكامل (صباحي / مسائي / يوم كامل)`;
-          submitBtn.disabled = false; submitBtn.style.opacity = '1'; submitBtn.style.cursor = 'pointer';
+          submitBtn.style.background = '#16a34a';
+          submitBtn.innerText = '✅ إرسال وتثبيت طلب الحجز';
         }
         renderCalendarGrid();
       }
@@ -293,19 +296,19 @@
 
           let bg = '#dcfce7', border = '#86efac', color = '#14532d', statusTxt = 'متاح', cursor = 'pointer';
           if (isPast) {
-            bg = '#f3f4f6'; border = '#e5e7eb'; color = '#9ca3af'; statusTxt = 'منتهي'; cursor = 'not-allowed';
+            bg = '#f3f4f6'; border = '#e5e7eb'; color = '#9ca3af'; statusTxt = 'منتهي'; cursor = 'pointer';
           } else if (st.hasFull) {
-            bg = '#fee2e2'; border = '#fca5a5'; color = '#991b1b'; statusTxt = 'محجوز'; cursor = 'not-allowed';
+            bg = '#fee2e2'; border = '#fca5a5'; color = '#991b1b'; statusTxt = 'محجوز'; cursor = 'pointer';
           } else if (st.hasMorn || st.hasEve) {
             bg = '#fef3c7'; border = '#fcd34d'; color = '#92400e'; statusTxt = st.hasMorn ? 'متاح مسائي' : 'متاح صباحي';
           }
 
-          if (isSelected && !isPast && !st.hasFull) {
-            border = '2.5px solid #15803d';
+          if (isSelected) {
+            border = '2.5px solid #111827';
           }
 
           html += `
-            <div data-iso="${iso}" data-blocked="${isPast || st.hasFull ? '1' : '0'}" style="background:${bg};border:${border};color:${color};border-radius:8px;padding:7px 2px;cursor:${cursor};user-select:none;">
+            <div data-iso="${iso}" data-past="${isPast ? '1' : '0'}" style="background:${bg};border:${border};color:${color};border-radius:8px;padding:7px 2px;cursor:${cursor};user-select:none;">
               <div style="font-weight:bold;font-size:14px;">${day}</div>
               <div style="font-size:10px;margin-top:2px;">${statusTxt}</div>
             </div>
@@ -315,9 +318,13 @@
         grid.innerHTML = html;
         Array.from(grid.querySelectorAll('[data-iso]')).forEach(cell => {
           cell.onclick = () => {
-            if (cell.dataset.blocked === '1') {
-              alert(`❌ عذراً، هذا التاريخ (${formatWithDayName(cell.dataset.iso)}) محجوز مسبقاً أو منتهي، يرجى اختيار يوم متاح.`);
+            if (cell.dataset.past === '1') {
+              alert(`⚠️ عذراً، هذا التاريخ (${formatWithDayName(cell.dataset.iso)}) قد انتهى، يرجى اختيار تاريخ قادم.`);
               return;
+            }
+            const st = getDayBookingState(cell.dataset.iso);
+            if (st.hasFull) {
+              alert(`❌ عذراً، هذا التاريخ (${formatWithDayName(cell.dataset.iso)}) محجوز بالكامل مسبقاً، يرجى اختيار يوم آخر متاح.`);
             }
             updateSelectedDayUI(cell.dataset.iso);
           };
@@ -359,7 +366,9 @@
         const st = getDayBookingState(selectedISO);
         const period = periodSelect.value;
         if (st.hasFull || (period === 'صباحي' && st.hasMorn) || (period === 'مسائي' && st.hasEve) || (period === 'يوم كامل' && (st.hasMorn || st.hasEve))) {
-          return alert(`❌ عذراً، هذا التاريخ (${formatWithDayName(selectedISO)}) والفترة (${period}) محجوزان مسبقاً، يرجى اختيار موعد آخر!`);
+          alert(`❌ عذراً، هذا التاريخ (${formatWithDayName(selectedISO)}) والفترة (${period}) محجوزان مسبقاً، يرجى اختيار موعد آخر!`);
+          window.scrollTo({ top: 180, behavior: 'smooth' });
+          return;
         }
 
         const name = document.getElementById('pub-name').value.trim();
@@ -373,10 +382,9 @@
 
         submitBtn.disabled = true; submitBtn.innerText = '⏳ جاري التحقق وإرسال الطلب...';
 
-        // فحص لحظي مباشر من قاعدة البيانات قبل الإرسال
         const { data: liveSlots } = await sb.rpc('get_booked_slots');
         const liveTaken = (liveSlots || []).filter(s => s.booking_date === selectedISO).map(b => b.period);
-        const conflict = liveTaken.includes('full') || liveTaken.includes('full_day') || period === 'يوم كامل' && liveTaken.length > 0 ||
+        const conflict = liveTaken.includes('full') || liveTaken.includes('full_day') || (period === 'يوم كامل' && liveTaken.length > 0) ||
           (period === 'صباحي' && (liveTaken.includes('morning') || liveTaken.includes('صباحي'))) ||
           (period === 'مسائي' && (liveTaken.includes('evening') || liveTaken.includes('مسائي')));
 
