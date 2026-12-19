@@ -331,9 +331,10 @@
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
               <h2 style="margin:0;font-size:18px;color:#14532d;">📅 اضغط على اليوم المطلوب في التقويم</h2>
               <div style="display:flex;align-items:center;gap:8px;">
-                <button type="button" id="cal-prev-m" style="background:#f3f4f6;border:1px solid #ccc;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:bold;">◀ السابق</button>
+                               <button type="button" id="cal-prev-m" style="background:#f3f4f6;border:1px solid #ccc;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:bold;">السابق ▶</button>
                 <span id="cal-month-title" style="font-weight:bold;font-size:15px;min-width:130px;text-align:center;"></span>
-                <button type="button" id="cal-next-m" style="background:#f3f4f6;border:1px solid #ccc;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:bold;">التالي ▶</button>
+                <button type="button" id="cal-next-m" style="background:#f3f4f6;border:1px solid #ccc;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:bold;">◀ التالي</button>
+
               </div>
             </div>
 
