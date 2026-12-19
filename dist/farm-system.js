@@ -78,13 +78,14 @@
       const text = `🌿 طلب حجز إلكتروني جديد - مزرعة دينور DeeNooR\n👤 الاسم: ${req.customer_name}\n📱 الهاتف: ${req.phone_number}\n📅 التاريخ: ${dateWithDay}\n⏰ الفترة: ${req.period}\n💰 العربون: ${fmtIQD(req.deposit_amount)}\n🧾 وصل الدفع: ${req.receipt_image_url || 'لا يوجد'}`;
       if (settings.callmebot_apikey && settings.admin_whatsapp) {
         const cleanPhone = normalizeIraqPhone(settings.admin_whatsapp);
-        const apiUrl = 'https://api.' + 'callmebot.com' + cleanPhone + '&text=' + encodeURIComponent(text) + '&apikey=' + encodeURIComponent(settings.callmebot_apikey.trim());
+        const apiUrl = 'https://api.' + 'callmebot.com' + '/whatsapp.php?phone=' + cleanPhone + '&text=' + encodeURIComponent(text) + '&apikey=' + encodeURIComponent(settings.callmebot_apikey.trim());
         fetch(apiUrl, { mode: 'no-cors' }).catch(() => {});
       }
       return text;
     }
 
-           const ADMIN_PASSCODE = '2026'; // الرمز السري للإدارة
+    // قفل الأمان: الدخول للإدارة فقط عبر ?admin=1 مع إدخال الرمز السري 2026
+    const ADMIN_PASSCODE = '2026';
     const urlHasAdmin = window.location.search.includes('admin=1');
     let isAdminUnlocked = sessionStorage.getItem('deenoor_admin_unlocked') === '1';
 
@@ -103,7 +104,6 @@
     if (!isAdminUnlocked) {
       document.title = 'مزرعة دينور DeeNooR ترحب بكم';
       renderPublicBookingPortal();
-      setTimeout(() => { document.getElementById('enter-admin-btn')?.remove(); }, 200);
       return;
     }
 
@@ -126,12 +126,9 @@
       let selectedISO = todayISO;
 
       portal.innerHTML = `
-        <div style="background:linear-gradient(135deg,#14532d,#166534);color:white;padding:18px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;box-shadow:0 4px 12px rgba(0,0,0,0.15);">
-          <div>
-            <h1 style="margin:0;font-size:22px;">🌿 مزرعة دينور DeeNooR ترحب بكم</h1>
-            <p style="margin:4px 0 0;font-size:13px;opacity:0.9;">الاستعلام عن الأيام المتاحة وتثبيت الحجز الإلكتروني</p>
-          </div>
-          <button id="enter-admin-btn" style="background:rgba(255,255,255,0.18);color:white;border:1px solid rgba(255,255,255,0.4);padding:7px 14px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:bold;">🔐 دخول الإدارة</button>
+        <div style="background:linear-gradient(135deg,#14532d,#166534);color:white;padding:18px 20px;text-align:center;box-shadow:0 4px 12px rgba(0,0,0,0.15);">
+          <h1 style="margin:0;font-size:22px;">🌿 مزرعة دينور DeeNooR ترحب بكم</h1>
+          <p style="margin:4px 0 0;font-size:13px;opacity:0.9;">الاستعلام عن الأيام المتاحة وتثبيت الحجز الإلكتروني</p>
         </div>
 
         <div style="max-width:820px;margin:20px auto;padding:0 15px;">
@@ -232,11 +229,6 @@
       `;
 
       document.body.appendChild(portal);
-
-      document.getElementById('enter-admin-btn').addEventListener('click', () => {
-        sessionStorage.setItem('deenoor_admin', '1');
-        window.location.reload();
-      });
 
       const availBox = document.getElementById('pub-availability-box');
       const periodSelect = document.getElementById('pub-period');
@@ -436,7 +428,7 @@
       });
     }
     // =========================================================
-    // لوحة تحكم الإدارة (جميع الميزات المتكاملة مع اسم اليوم ومنع التكرار)
+    // لوحة تحكم الإدارة (جميع الميزات المتكاملة + القفل الأمني)
     // =========================================================
     loadSettings();
 
@@ -490,7 +482,7 @@
       bar.style.cssText = 'display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:8px;';
 
       bar.innerHTML = `
-        <button id="btn-public-view" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #16a34a;background:#f0fdf4;color:#15803d;font-weight:bold;font-size:12px;cursor:pointer;">🌐 صفحة الزبائن</button>
+        <button id="btn-public-view" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #16a34a;background:#f0fdf4;color:#15803d;font-weight:bold;font-size:12px;cursor:pointer;">🔒 خروج لصفحة الزبائن</button>
         <button id="btn-online-reqs" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #2563eb;background:#eff6ff;color:#1d4ed8;font-weight:bold;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">📩 طلبات النت <span id="req-nav-badge" style="display:none;background:#2563eb;color:#fff;padding:1px 6px;border-radius:99px;font-size:11px;">0</span></button>
         <button id="btn-debts-open" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #dc2626;background:#fef2f2;color:#b91c1c;font-weight:bold;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">🔔 الديون <span id="debts-nav-badge" style="display:none;background:#dc2626;color:#fff;padding:1px 6px;border-radius:99px;font-size:11px;">0</span></button>
         <button id="btn-vip-open" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #d97706;background:#fffbeb;color:#b45309;font-weight:bold;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">⭐ VIP <span id="vip-nav-badge" style="display:none;background:#d97706;color:#fff;padding:1px 6px;border-radius:99px;font-size:11px;">0</span></button>
@@ -500,7 +492,7 @@
       logoutEl.parentElement.insertBefore(bar, logoutEl.parentElement.firstChild);
 
       document.getElementById('btn-public-view').onclick = () => {
-        sessionStorage.removeItem('deenoor_admin');
+        sessionStorage.removeItem('deenoor_admin_unlocked');
         window.location.href = window.location.pathname;
       };
       document.getElementById('btn-online-reqs').onclick = openOnlineRequestsModal;
