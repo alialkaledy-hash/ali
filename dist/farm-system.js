@@ -27,6 +27,17 @@
     let debtsCache = [], vipCache = [], pendingRequests = [];
     const fmtIQD = n => Number(n || 0).toLocaleString('en-US') + ' د.ع.';
 
+    // استخراج اسم اليوم باللغة العربية بجانب التاريخ
+    function formatWithDayName(isoDate) {
+      if (!isoDate) return '-';
+      const parts = String(isoDate).slice(0, 10).split('-');
+      if (parts.length !== 3) return isoDate;
+      const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      const days = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+      const dayName = days[d.getDay()] || '';
+      return dayName ? `${dayName} ${isoDate}` : isoDate;
+    }
+
     function compressImage(file, maxW = 1000, quality = 0.72) {
       return new Promise((resolve) => {
         if (!file || !file.type.startsWith('image/')) return resolve(file);
@@ -57,10 +68,11 @@
 
     async function notifyAdminWhatsApp(req) {
       await loadSettings();
-      const text = `🌿 طلب حجز إلكتروني جديد - مزرعة دينور DeeNooR\n👤 الاسم: ${req.customer_name}\n📱 الهاتف: ${req.phone_number}\n📅 التاريخ: ${req.booking_date}\n⏰ الفترة: ${req.period}\n💰 العربون: ${fmtIQD(req.deposit_amount)}\n🧾 وصل الدفع: ${req.receipt_image_url || 'لا يوجد'}`;
+      const dateWithDay = formatWithDayName(req.booking_date);
+      const text = `🌿 طلب حجز إلكتروني جديد - مزرعة دينور DeeNooR\n👤 الاسم: ${req.customer_name}\n📱 الهاتف: ${req.phone_number}\n📅 التاريخ: ${dateWithDay}\n⏰ الفترة: ${req.period}\n💰 العربون: ${fmtIQD(req.deposit_amount)}\n🧾 وصل الدفع: ${req.receipt_image_url || 'لا يوجد'}`;
       if (settings.callmebot_apikey && settings.admin_whatsapp) {
         const cleanPhone = settings.admin_whatsapp.replace(/\D/g, '');
-        const apiUrl = `https://callmebot.com{cleanPhone}&text=${encodeURIComponent(text)}&apikey=${encodeURIComponent(settings.callmebot_apikey)}`;
+        const apiUrl = 'https://api.' + 'callmebot.com' + cleanPhone + '&text=' + encodeURIComponent(text) + '&apikey=' + encodeURIComponent(settings.callmebot_apikey);
         fetch(apiUrl, { mode: 'no-cors' }).catch(() => {});
       }
       return text;
@@ -75,16 +87,26 @@
       return;
     }
 
+    // =========================================================
+    // واجهة الزبائن العامة مع تقويم تفاعلي للأيام المتاحة والمحجوزة
+    // =========================================================
     async function renderPublicBookingPortal() {
       await loadSettings();
       const root = document.getElementById('root');
       if (root) root.style.display = 'none';
 
+      const { data: bookedData } = await sb.rpc('get_booked_slots');
+      const bookedSlots = bookedData || [];
+
       const portal = document.createElement('div');
       portal.id = 'deenoor-public-portal';
       portal.style.cssText = 'min-height:100vh;background:linear-gradient(180deg,#f0fdf4 0%,#ffffff 100%);font-family:Tahoma,Arial,sans-serif;direction:rtl;color:#111;padding-bottom:40px;';
 
-      const todayISO = new Date().toISOString().slice(0, 10);
+      const todayObj = new Date();
+      const todayISO = todayObj.toISOString().slice(0, 10);
+      let viewYear = todayObj.getFullYear();
+      let viewMonth = todayObj.getMonth();
+      let selectedISO = todayISO;
 
       portal.innerHTML = `
         <div style="background:linear-gradient(135deg,#14532d,#166534);color:white;padding:18px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;box-shadow:0 4px 12px rgba(0,0,0,0.15);">
@@ -95,7 +117,8 @@
           <button id="enter-admin-btn" style="background:rgba(255,255,255,0.18);color:white;border:1px solid rgba(255,255,255,0.4);padding:7px 14px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:bold;">🔐 دخول الإدارة</button>
         </div>
 
-        <div style="max-width:780px;margin:20px auto;padding:0 15px;">
+        <div style="max-width:820px;margin:20px auto;padding:0 15px;">
+          <!-- الأسعار والأوقات -->
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:18px;">
             <div style="background:#fff;border:1.5px solid #bbf7d0;border-radius:12px;padding:14px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,0.04);">
               <div style="font-weight:bold;color:#166534;font-size:16px;">☀️ الفترة الصباحية</div>
@@ -114,12 +137,29 @@
             </div>
           </div>
 
-          <div style="background:#fff;border-radius:14px;padding:20px;box-shadow:0 6px 20px rgba(0,0,0,0.07);border:1px solid #e5e7eb;">
-            <h2 style="margin:0 0 14px;font-size:18px;color:#14532d;">📅 اختر تاريخ الحجز للتحقق من التوفر</h2>
-            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
-              <input type="date" id="pub-date" min="${todayISO}" value="${todayISO}" style="padding:10px 14px;border:1.5px solid #16a34a;border-radius:8px;font-size:15px;font-family:inherit;" />
-              <div id="pub-availability-box" style="flex:1;padding:10px 14px;border-radius:8px;background:#f0fdf4;border:1px solid #bbf7d0;font-weight:bold;font-size:14px;color:#166534;">جاري فحص التوفر...</div>
+          <!-- التقويم التفاعلي للأيام المتاحة والمحجوزة -->
+          <div style="background:#fff;border-radius:14px;padding:18px;box-shadow:0 6px 20px rgba(0,0,0,0.07);border:1px solid #e5e7eb;margin-bottom:18px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+              <h2 style="margin:0;font-size:18px;color:#14532d;">📅 اضغط على اليوم المطلوب في التقويم</h2>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <button type="button" id="cal-prev-m" style="background:#f3f4f6;border:1px solid #ccc;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:bold;">◀ السابق</button>
+                <span id="cal-month-title" style="font-weight:bold;font-size:15px;min-width:130px;text-align:center;"></span>
+                <button type="button" id="cal-next-m" style="background:#f3f4f6;border:1px solid #ccc;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:bold;">التالي ▶</button>
+              </div>
             </div>
+
+            <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-bottom:10px;font-weight:bold;">
+              <span style="color:#15803d;">🟢 متاح بالكامل</span>
+              <span style="color:#b45309;">🟡 متاح فترة واحدة</span>
+              <span style="color:#dc2626;">🔴 محجوز بالكامل (مقفل)</span>
+            </div>
+
+            <div id="pub-calendar-grid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center;"></div>
+          </div>
+
+          <!-- نموذج تثبيت الحجز -->
+          <div style="background:#fff;border-radius:14px;padding:20px;box-shadow:0 6px 20px rgba(0,0,0,0.07);border:1px solid #e5e7eb;">
+            <div id="pub-availability-box" style="padding:12px 14px;border-radius:10px;background:#f0fdf4;border:1.5px solid #16a34a;font-weight:bold;font-size:15px;color:#166534;margin-bottom:14px;"></div>
 
             <div style="background:#eff6ff;border:1.5px solid #93c5fd;border-radius:10px;padding:12px 15px;margin-bottom:16px;">
               <div style="font-weight:bold;color:#1e40af;font-size:14px;margin-bottom:4px;">💳 معلومات تحويل نصف مبلغ الحجز (العربون):</div>
@@ -184,46 +224,116 @@
         window.location.reload();
       });
 
-      const dateInput = document.getElementById('pub-date');
       const availBox = document.getElementById('pub-availability-box');
       const periodSelect = document.getElementById('pub-period');
+      const submitBtn = document.getElementById('pub-submit-btn');
 
-      async function checkDateAvailability() {
-        const dVal = dateInput.value;
-        if (!dVal) return;
-        availBox.innerText = '⏳ جاري التحقق...';
-        const { data } = await sb.rpc('get_booked_slots');
-        const booked = (data || []).filter(s => s.booking_date === dVal);
-        const periods = booked.map(b => b.period);
-
-        const hasFull = periods.includes('full_day') || periods.includes('يوم كامل') || (periods.includes('morning') && periods.includes('evening'));
+      function getDayBookingState(isoStr) {
+        const periods = bookedSlots.filter(s => s.booking_date === isoStr).map(b => b.period);
+        const hasFull = periods.includes('full_day') || periods.includes('يوم كامل') || (periods.includes('morning') && periods.includes('evening')) || (periods.includes('صباحي') && periods.includes('مسائي'));
         const hasMorn = periods.includes('morning') || periods.includes('صباحي');
         const hasEve = periods.includes('evening') || periods.includes('مسائي');
-
-        Array.from(periodSelect.options).forEach(opt => opt.disabled = false);
-
-        if (hasFull) {
-          availBox.style.background = '#fef2f2'; availBox.style.borderColor = '#fecaca'; availBox.style.color = '#b91c1c';
-          availBox.innerText = '❌ هذا اليوم محجوز بالكامل، يرجى اختيار يوم آخر';
-          Array.from(periodSelect.options).forEach(opt => opt.disabled = true);
-        } else if (hasMorn) {
-          availBox.style.background = '#fffbeb'; availBox.style.borderColor = '#fde68a'; availBox.style.color = '#b45309';
-          availBox.innerText = '⚠️ الفترة الصباحية محجوزة — متاح: الفترة المسائية فقط';
-          periodSelect.options[0].disabled = true; periodSelect.options[2].disabled = true;
-          periodSelect.value = 'مسائي';
-        } else if (hasEve) {
-          availBox.style.background = '#fffbeb'; availBox.style.borderColor = '#fde68a'; availBox.style.color = '#b45309';
-          availBox.innerText = '⚠️ الفترة المسائية محجوزة — متاح: الفترة الصباحية فقط';
-          periodSelect.options[1].disabled = true; periodSelect.options[2].disabled = true;
-          periodSelect.value = 'صباحي';
-        } else {
-          availBox.style.background = '#f0fdf4'; availBox.style.borderColor = '#bbf7d0'; availBox.style.color = '#166534';
-          availBox.innerText = '✅ جميع الفترات متاحة للحجز في هذا اليوم!';
-        }
+        return { hasFull, hasMorn, hasEve };
       }
 
-      dateInput.addEventListener('change', checkDateAvailability);
-      checkDateAvailability();
+      function updateSelectedDayUI(isoStr) {
+        selectedISO = isoStr;
+        const labelWithDay = formatWithDayName(isoStr);
+        const st = getDayBookingState(isoStr);
+        Array.from(periodSelect.options).forEach(opt => opt.disabled = false);
+
+        if (st.hasFull) {
+          availBox.style.background = '#fef2f2'; availBox.style.borderColor = '#dc2626'; availBox.style.color = '#b91c1c';
+          availBox.innerText = `❌ (${labelWithDay}) — محجوز بالكامل ولا يمكن الحجز عليه`;
+          Array.from(periodSelect.options).forEach(opt => opt.disabled = true);
+          submitBtn.disabled = true; submitBtn.style.opacity = '0.5'; submitBtn.style.cursor = 'not-allowed';
+        } else if (st.hasMorn) {
+          availBox.style.background = '#fffbeb'; availBox.style.borderColor = '#f59e0b'; availBox.style.color = '#b45309';
+          availBox.innerText = `⚠️ (${labelWithDay}) — الصباحي محجوز، متاح: الفترة المسائية فقط`;
+          periodSelect.options[0].disabled = true; periodSelect.options[2].disabled = true;
+          periodSelect.value = 'مسائي';
+          submitBtn.disabled = false; submitBtn.style.opacity = '1'; submitBtn.style.cursor = 'pointer';
+        } else if (st.hasEve) {
+          availBox.style.background = '#fffbeb'; availBox.style.borderColor = '#f59e0b'; availBox.style.color = '#b45309';
+          availBox.innerText = `⚠️ (${labelWithDay}) — المسائي محجوز، متاح: الفترة الصباحية فقط`;
+          periodSelect.options[1].disabled = true; periodSelect.options[2].disabled = true;
+          periodSelect.value = 'صباحي';
+          submitBtn.disabled = false; submitBtn.style.opacity = '1'; submitBtn.style.cursor = 'pointer';
+        } else {
+          availBox.style.background = '#f0fdf4'; availBox.style.borderColor = '#16a34a'; availBox.style.color = '#166534';
+          availBox.innerText = `✅ (${labelWithDay}) — متاح بالكامل (صباحي / مسائي / يوم كامل)`;
+          submitBtn.disabled = false; submitBtn.style.opacity = '1'; submitBtn.style.cursor = 'pointer';
+        }
+        renderCalendarGrid();
+      }
+
+      function renderCalendarGrid() {
+        const grid = document.getElementById('pub-calendar-grid');
+        const titleEl = document.getElementById('cal-month-title');
+        const monthNames = ['كانون الثاني', 'شباط', 'آذار', 'نيسان', 'أيار', 'حزيران', 'تموز', 'آب', 'أيلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول'];
+        titleEl.innerText = `${monthNames[viewMonth]} ${viewYear}`;
+
+        const dayHeaders = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+        let html = dayHeaders.map(d => `<div style="font-weight:bold;font-size:12px;color:#374151;padding:6px 0;background:#f3f4f6;border-radius:6px;">${d}</div>`).join('');
+
+        const firstDay = new Date(viewYear, viewMonth, 1).getDay();
+        const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+
+        for (let i = 0; i < firstDay; i++) {
+          html += `<div></div>`;
+        }
+
+        for (let day = 1; day <= daysInMonth; day++) {
+          const mStr = String(viewMonth + 1).padStart(2, '0');
+          const dStr = String(day).padStart(2, '0');
+          const iso = `${viewYear}-${mStr}-${dStr}`;
+          const isPast = iso < todayISO;
+          const st = getDayBookingState(iso);
+          const isSelected = iso === selectedISO;
+
+          let bg = '#dcfce7', border = '#86efac', color = '#14532d', statusTxt = 'متاح', cursor = 'pointer';
+          if (isPast) {
+            bg = '#f3f4f6'; border = '#e5e7eb'; color = '#9ca3af'; statusTxt = 'منتهي'; cursor = 'not-allowed';
+          } else if (st.hasFull) {
+            bg = '#fee2e2'; border = '#fca5a5'; color = '#991b1b'; statusTxt = 'محجوز'; cursor = 'not-allowed';
+          } else if (st.hasMorn || st.hasEve) {
+            bg = '#fef3c7'; border = '#fcd34d'; color = '#92400e'; statusTxt = st.hasMorn ? 'متاح مسائي' : 'متاح صباحي';
+          }
+
+          if (isSelected && !isPast && !st.hasFull) {
+            border = '2.5px solid #15803d';
+          }
+
+          html += `
+            <div data-iso="${iso}" data-blocked="${isPast || st.hasFull ? '1' : '0'}" style="background:${bg};border:${border};color:${color};border-radius:8px;padding:7px 2px;cursor:${cursor};user-select:none;">
+              <div style="font-weight:bold;font-size:14px;">${day}</div>
+              <div style="font-size:10px;margin-top:2px;">${statusTxt}</div>
+            </div>
+          `;
+        }
+
+        grid.innerHTML = html;
+        Array.from(grid.querySelectorAll('[data-iso]')).forEach(cell => {
+          cell.onclick = () => {
+            if (cell.dataset.blocked === '1') {
+              alert('هذا اليوم محجوز بالكامل أو منتهي، يرجى اختيار يوم متاح باللون الأخضر أو الأصفر.');
+              return;
+            }
+            updateSelectedDayUI(cell.dataset.iso);
+          };
+        });
+      }
+
+      document.getElementById('cal-prev-m').onclick = () => {
+        viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; }
+        renderCalendarGrid();
+      };
+      document.getElementById('cal-next-m').onclick = () => {
+        viewMonth++; if (viewMonth > 11) { viewMonth = 0; viewYear++; }
+        renderCalendarGrid();
+      };
+
+      updateSelectedDayUI(selectedISO);
 
       let receiptUrl = '', idUrl = '';
       async function uploadPublicFile(file, prefix, statusEl) {
@@ -245,30 +355,30 @@
         idUrl = await uploadPublicFile(e.target.files[0], 'pubid', document.getElementById('pub-id-status'));
       });
 
-      document.getElementById('pub-submit-btn').addEventListener('click', async () => {
+      submitBtn.addEventListener('click', async () => {
+        const st = getDayBookingState(selectedISO);
+        if (st.hasFull) return alert('عذراً، هذا اليوم محجوز بالكامل!');
         const name = document.getElementById('pub-name').value.trim();
         const phone = document.getElementById('pub-phone').value.trim();
-        const bDate = dateInput.value;
         const period = periodSelect.value;
         const deposit = Number(document.getElementById('pub-deposit').value || 0);
         const agreed = document.getElementById('pub-agree').checked;
 
-        if (!name || !phone || !bDate || !deposit) return alert('يرجى ملء الاسم ورقم الهاتف ومبلغ التحويل');
+        if (!name || !phone || !selectedISO || !deposit) return alert('يرجى ملء الاسم ورقم الهاتف ومبلغ التحويل');
         if (!receiptUrl) return alert('يرجى إرفاق صورة وصل تحويل نصف المبلغ');
         if (!agreed) return alert('يرجى الموافقة على شروط المزرعة أولاً');
 
-        const btn = document.getElementById('pub-submit-btn');
-        btn.disabled = true; btn.innerText = '⏳ جاري إرسال الطلب...';
+        submitBtn.disabled = true; submitBtn.innerText = '⏳ جاري إرسال الطلب...';
 
         const reqPayload = {
-          customer_name: name, phone_number: phone, booking_date: bDate,
+          customer_name: name, phone_number: phone, booking_date: selectedISO,
           period: period, deposit_amount: deposit, receipt_image_url: receiptUrl,
           identity_image_url: idUrl, status: 'pending'
         };
 
         const { error } = await sb.from('online_booking_requests').insert([reqPayload]);
         if (error) {
-          btn.disabled = false; btn.innerText = '✅ إرسال وتثبيت طلب الحجز';
+          submitBtn.disabled = false; submitBtn.innerText = '✅ إرسال وتثبيت طلب الحجز';
           return alert('حدث خطأ: ' + error.message);
         }
 
@@ -280,16 +390,17 @@
         resBox.style.display = 'block';
         resBox.innerHTML = `
           <div style="background:#f0fdf4;border:2px solid #16a34a;border-radius:10px;padding:16px;text-align:center;">
-            <div style="font-size:17px;font-weight:bold;color:#14532d;margin-bottom:8px;">🎉 تم استلام طلب حجزك بنجاح!</div>
+            <div style="font-size:17px;font-weight:bold;color:#14532d;margin-bottom:8px;">🎉 تم استلام طلب حجزك ليوم (${formatWithDayName(selectedISO)}) بنجاح!</div>
             <p style="font-size:13px;color:#333;margin-bottom:12px;">سيتم مراجعة وصل التحويل وتثبيت الحجز فوراً. اضغط الزر أدناه لإرسال إشعار تأكيد مباشر لإدارة المزرعة عبر واتساب:</p>
             <a href="${waLink}" target="_blank" style="display:inline-block;background:#16a34a;color:white;padding:10px 20px;border-radius:8px;text-decoration:none;font-weight:bold;">📲 تأكيد عبر واتساب الإدارة</a>
           </div>
         `;
-        btn.style.display = 'none';
+        submitBtn.style.display = 'none';
       });
     }
-    // =========================================================
-    // لوحة تحكم الإدارة (جميع الميزات المتكاملة)
+
+      // =========================================================
+    // لوحة تحكم الإدارة (جميع الميزات المتكاملة مع اسم اليوم)
     // =========================================================
     loadSettings();
 
@@ -417,12 +528,13 @@
         const defaultPriceStr = r.period === 'صباحي' ? settings.morning_price : (r.period === 'مسائي' ? settings.evening_price : settings.full_day_price);
         const defaultTotal = Number(String(defaultPriceStr).replace(/,/g, '')) || (Number(r.deposit_amount || 0) * 2);
         const defaultPaid = Number(r.deposit_amount || 0);
+        const dateWithDay = formatWithDayName(r.booking_date);
 
         return `
           <div id="req-card-${r.id}" style="border:1.5px solid #93c5fd;border-radius:12px;padding:14px;margin-bottom:14px;background:#eff6ff;">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
               <div style="font-weight:bold;font-size:16px;color:#1e3a8a;">👤 ${r.customer_name} — 📱 ${r.phone_number}</div>
-              <div style="background:#dbeafe;color:#1e40af;padding:3px 10px;border-radius:6px;font-size:13px;font-weight:bold;">📅 ${r.booking_date} | ⏰ ${r.period}</div>
+              <div style="background:#dbeafe;color:#1e40af;padding:4px 10px;border-radius:6px;font-size:13px;font-weight:bold;">📅 ${dateWithDay} | ⏰ ${r.period}</div>
             </div>
 
             <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
@@ -505,7 +617,7 @@
       }]);
 
       await sb.from('online_booking_requests').update({ status: 'approved' }).eq('id', reqId);
-      alert('✅ تم تثبيت الحجز في التقويم بالأسعار والشروط المحددة!');
+      alert(`✅ تم تثبيت الحجز ليوم (${formatWithDayName(req.booking_date)}) في التقويم بنجاح!`);
       window.location.reload();
     };
 
@@ -531,12 +643,14 @@
           ${debtsCache.map(d => {
             const ph = (d.phone_number || '').replace(/\s+/g, '');
             const wa = ph.startsWith('07') ? '964' + ph.slice(1) : ph.replace('+', '');
-            const msg = `مرحباً ${d.customer_name}، تذكير بالمبلغ المتبقي (${fmtIQD(d._rem)}) عن حجز مزرعة دينور بتاريخ ${d.date}.`;
+            const dLabel = formatWithDayName(d.date);
+            const msg = `مرحباً ${d.customer_name}، تذكير بالمبلغ المتبقي (${fmtIQD(d._rem)}) عن حجز مزرعة دينور بتاريخ ${dLabel}.`;
+            const waHref = 'https://' + 'wa.me/' + wa + '?text=' + encodeURIComponent(msg);
             return `<tr style="border-bottom:1px solid #eee;">
               <td style="padding:8px;font-weight:bold;">${d.customer_name}</td>
-              <td style="padding:8px;">${d.date}</td>
+              <td style="padding:8px;">${dLabel}</td>
               <td style="padding:8px;color:#dc2626;font-weight:bold;">${fmtIQD(d._rem)}</td>
-              <td style="padding:8px;">${ph ? `<a href="https://wa.me{wa}?text=${encodeURIComponent(msg)}" target="_blank" style="background:#16a34a;color:#fff;padding:4px 8px;border-radius:5px;text-decoration:none;font-size:12px;">💬 تذكير</a>` : '-'}</td>
+              <td style="padding:8px;">${ph ? `<a href="${waHref}" target="_blank" style="background:#16a34a;color:#fff;padding:4px 8px;border-radius:5px;text-decoration:none;font-size:12px;">💬 تذكير</a>` : '-'}</td>
             </tr>`;
           }).join('')}
         </table>
@@ -557,7 +671,7 @@
         document.getElementById('vip-rows').innerHTML = vipCache.map(v => {
           const ph = (v.phone_number || '').replace(/\s+/g, '');
           const wa = ph.startsWith('07') ? '964' + ph.slice(1) : ph.replace('+', '');
-          const link = `https://wa.me{wa}?text=${encodeURIComponent(tpl.replace(/\{الاسم\}/g, v.customer_name))}`;
+          const link = 'https://' + 'wa.me/' + wa + '?text=' + encodeURIComponent(tpl.replace(/\{الاسم\}/g, v.customer_name));
           return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px;border-bottom:1px solid #fef3c7;">
             <div><strong>⭐ ${v.customer_name}</strong> <span style="color:#b45309;font-size:12px;">(${v.visits} زيارات)</span></div>
             ${ph ? `<a href="${link}" target="_blank" style="background:#16a34a;color:#fff;padding:5px 10px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:bold;">📣 إرسال عرض</a>` : ''}
@@ -679,7 +793,7 @@
               (parsed.bookings || []).map(bk => {
                 const imgs = (parsed.images || []).filter(im => im.customer_name === bk.customer_name);
                 return `<div style="border:1px solid #ddd;border-radius:8px;padding:10px;margin-bottom:8px;">
-                  <div><strong>${bk.customer_name}</strong> | 📱 ${bk.phone_number || '-'} | 📅 ${bk.date} | 💰 المدفوع: ${fmtIQD(bk.paid_amount)}</div>
+                  <div><strong>${bk.customer_name}</strong> | 📱 ${bk.phone_number || '-'} | 📅 ${formatWithDayName(bk.date)} | 💰 المدفوع: ${fmtIQD(bk.paid_amount)}</div>
                   <div style="display:flex;gap:8px;margin-top:6px;">
                     ${imgs.map(im => `
                       ${im.image_url_offline ? `<img src="${im.image_url_offline}" style="width:70px;height:70px;object-fit:cover;border-radius:6px;border:1px solid #ccc;">` : ''}
