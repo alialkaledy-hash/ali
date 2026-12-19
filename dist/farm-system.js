@@ -49,7 +49,6 @@
       return dayName ? `${dayName} ${isoDate}` : isoDate;
     }
 
-    // تحديد هل التاريخ يوم تفضيلي (الخميس=4، الجمعة=5، السبت=6 أو ضمن تواريخ الأعياد)
     function isSpecialDay(isoDate) {
       if (!isoDate) return false;
       const cleanIso = String(isoDate).slice(0, 10);
@@ -276,7 +275,7 @@
       };
     }
 
-    // واجهة الزبائن العامة مع عرض الأسعار العادية والأسعار التفضيلية
+    // واجهة الزبائن العامة
     async function renderPublicBookingPortal() {
       await loadSettings();
       const root = document.getElementById('root');
@@ -305,7 +304,6 @@
         </div>
 
         <div style="max-width:820px;margin:20px auto;padding:0 15px;">
-          <!-- جدول الأسعار العادية والتفضيلية -->
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:18px;">
             <div style="background:#fff;border:1.5px solid #bbf7d0;border-radius:12px;padding:14px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,0.04);">
               <div style="font-weight:bold;color:#166534;font-size:16px;">☀️ الفترة الصباحية</div>
@@ -331,10 +329,9 @@
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
               <h2 style="margin:0;font-size:18px;color:#14532d;">📅 اضغط على اليوم المطلوب في التقويم</h2>
               <div style="display:flex;align-items:center;gap:8px;">
-                               <button type="button" id="cal-prev-m" style="background:#f3f4f6;border:1px solid #ccc;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:bold;">السابق ▶</button>
+                <button type="button" id="cal-prev-m" style="background:#f3f4f6;border:1px solid #ccc;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:bold;">السابق ▶</button>
                 <span id="cal-month-title" style="font-weight:bold;font-size:15px;min-width:130px;text-align:center;"></span>
                 <button type="button" id="cal-next-m" style="background:#f3f4f6;border:1px solid #ccc;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:bold;">◀ التالي</button>
-
               </div>
             </div>
 
@@ -429,7 +426,6 @@
         const dayPrices = getPricesForDate(isoStr);
         const specialBadge = dayPrices.isSpecial ? ' 🌟 [تسعيرة نهاية الأسبوع / الأعياد]' : '';
 
-        // تحديث أسعار القائمة المنسدلة تلقائياً حسب اليوم المختار
         periodSelect.options[0].text = `صباحي (${dayPrices.morning} د.ع.)`;
         periodSelect.options[1].text = `مسائي (${dayPrices.evening} د.ع.)`;
         periodSelect.options[2].text = `يوم كامل (${dayPrices.full_day} د.ع.)`;
@@ -859,7 +855,6 @@
         `;
       }).join('');
     }
-
     window._toggleEditReq = (reqId) => {
       const panel = document.getElementById(`req-edit-panel-${reqId}`);
       if (panel) panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
@@ -1387,6 +1382,42 @@
 
           box.querySelector('#f-doc1').onchange = (e) => upSlot(e.target.files[0], 'image_url', '#st-doc1', '#pr-doc1');
           box.querySelector('#f-doc2').onchange = (e) => upSlot(e.target.files[0], 'other_document_url', '#st-doc2', '#pr-doc2');
+        }
+      }
+
+      // عرض صور ومستمسكات العميل تلقائياً في تبويب "بحث العملاء"
+      if ((document.body.innerText || '').includes('بحث العملاء')) {
+        const searchInp = Array.from(document.querySelectorAll('input[type="text"], input:not([type])')).find(el => !el.closest('#farm-generic-modal'));
+        if (searchInp && !searchInp.dataset.photoHooked) {
+          searchInp.dataset.photoHooked = '1';
+          let t = null;
+          searchInp.addEventListener('input', () => {
+            clearTimeout(t);
+            t = setTimeout(async () => {
+              const qVal = searchInp.value.trim();
+              document.getElementById('search-cust-photos-box')?.remove();
+              if (qVal.length < 3) return;
+              const { data } = await sb.from('tenant_images')
+                .select('*')
+                .or(`customer_name.ilike.%${qVal}%,phone_number.ilike.%${qVal}%`)
+                .order('id', { ascending: false })
+                .limit(4);
+              if (!data || data.length === 0) return;
+
+              const holder = document.createElement('div');
+              holder.id = 'search-cust-photos-box';
+              holder.style.cssText = 'max-width:900px;margin:12px auto;padding:12px;background:#f0fdf4;border:1.5px solid #16a34a;border-radius:10px;direction:rtl;';
+              holder.innerHTML = `<div style="font-weight:bold;color:#14532d;margin-bottom:8px;font-size:14px;">🪪 المستمسكات والوصولات المحفوظة للعميل (${qVal}):</div>` +
+                `<div style="display:flex;gap:12px;flex-wrap:wrap;">` +
+                data.map(item => `
+                  ${item.image_url ? `<div style="text-align:center;background:#fff;padding:6px;border-radius:8px;border:1px solid #bbf7d0;"><a href="${item.image_url}" target="_blank"><img src="${item.image_url}" style="width:110px;height:110px;object-fit:cover;border-radius:6px;display:block;"></a><div style="font-size:11px;color:#166534;margin-top:4px;font-weight:bold;">هوية (${item.booking_date || ''})</div></div>` : ''}
+                  ${item.other_document_url ? `<div style="text-align:center;background:#fff;padding:6px;border-radius:8px;border:1px solid #bfdbfe;"><a href="${item.other_document_url}" target="_blank"><img src="${item.other_document_url}" style="width:110px;height:110px;object-fit:cover;border-radius:6px;display:block;"></a><div style="font-size:11px;color:#1e40af;margin-top:4px;font-weight:bold;">وصل/مستمسك (${item.booking_date || ''})</div></div>` : ''}
+                `).join('') + `</div>`;
+
+              const card = searchInp.closest('div')?.parentElement;
+              if (card) card.appendChild(holder);
+            }, 450);
+          });
         }
       }
     }
