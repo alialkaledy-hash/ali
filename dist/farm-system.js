@@ -437,7 +437,7 @@
       `).join('');
     }
 
-    window._approveReq = async (reqId) => {
+        window._approveReq = async (reqId) => {
       const req = pendingRequests.find(x => x.id === reqId);
       if (!req) return;
       const pMap = { 'صباحي': 'morning', 'مسائي': 'evening', 'يوم كامل': 'full_day' };
@@ -448,6 +448,7 @@
       const { error } = await sb.from('bookings').insert([{
         customer_name: req.customer_name,
         phone_number: req.phone_number,
+        address: req.notes || 'حجز إلكتروني - مزرعة دينور',
         date: req.booking_date,
         period: pMap[req.period] || req.period,
         total_amount: totalNum,
