@@ -15,6 +15,8 @@
 
     let settings = {
       morning_price: '150,000', evening_price: '150,000', full_day_price: '250,000',
+      weekend_morning_price: '200,000', weekend_evening_price: '200,000', weekend_full_day_price: '350,000',
+      holiday_dates: '',
       morning_time: 'من 9:00 صباحاً إلى 5:00 مساءً',
       evening_time: 'من 6:00 مساءً إلى 2:00 ليلاً',
       full_day_time: 'من 10:00 صباحاً إلى 10:00 صباح اليوم التالي',
@@ -45,6 +47,33 @@
       const days = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
       const dayName = days[d.getDay()] || '';
       return dayName ? `${dayName} ${isoDate}` : isoDate;
+    }
+
+    // تحديد هل التاريخ يوم تفضيلي (الخميس=4، الجمعة=5، السبت=6 أو ضمن تواريخ الأعياد)
+    function isSpecialDay(isoDate) {
+      if (!isoDate) return false;
+      const cleanIso = String(isoDate).slice(0, 10);
+      const holidays = String(settings.holiday_dates || '')
+        .split(/[\s,،]+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      if (holidays.includes(cleanIso)) return true;
+
+      const parts = cleanIso.split('-');
+      if (parts.length !== 3) return false;
+      const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      const dow = d.getDay();
+      return dow === 4 || dow === 5 || dow === 6;
+    }
+
+    function getPricesForDate(isoDate) {
+      const special = isSpecialDay(isoDate);
+      return {
+        isSpecial: special,
+        morning: special ? (settings.weekend_morning_price || settings.morning_price) : settings.morning_price,
+        evening: special ? (settings.weekend_evening_price || settings.evening_price) : settings.evening_price,
+        full_day: special ? (settings.weekend_full_day_price || settings.full_day_price) : settings.full_day_price
+      };
     }
 
     function compressImage(file, maxW = 1000, quality = 0.72) {
@@ -87,7 +116,8 @@
 
     async function notifyAdminWhatsApp(req) {
       const dateWithDay = formatWithDayName(req.booking_date);
-      const text = `🌿 طلب حجز إلكتروني جديد - مزرعة دينور DeeNooR\n👤 الاسم: ${req.customer_name}\n📱 الهاتف: ${req.phone_number}\n📅 التاريخ: ${dateWithDay}\n⏰ الفترة: ${req.period}\n💰 العربون: ${fmtIQD(req.deposit_amount)}\n🧾 وصل الدفع: ${req.receipt_image_url || 'لا يوجد'}`;
+      const tag = isSpecialDay(req.booking_date) ? ' (يوم تفضيلي/عطلة)' : '';
+      const text = `🌿 طلب حجز إلكتروني جديد - مزرعة دينور DeeNooR\n👤 الاسم: ${req.customer_name}\n📱 الهاتف: ${req.phone_number}\n📅 التاريخ: ${dateWithDay}${tag}\n⏰ الفترة: ${req.period}\n💰 العربون: ${fmtIQD(req.deposit_amount)}\n🧾 وصل الدفع: ${req.receipt_image_url || 'لا يوجد'}`;
       return await sendWhatsAppAlert(text);
     }
 
@@ -246,7 +276,7 @@
       };
     }
 
-    // واجهة الزبائن العامة (مزرعة دينور DeeNooR ترحب بكم)
+    // واجهة الزبائن العامة مع عرض الأسعار العادية والأسعار التفضيلية
     async function renderPublicBookingPortal() {
       await loadSettings();
       const root = document.getElementById('root');
@@ -275,20 +305,24 @@
         </div>
 
         <div style="max-width:820px;margin:20px auto;padding:0 15px;">
+          <!-- جدول الأسعار العادية والتفضيلية -->
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:18px;">
             <div style="background:#fff;border:1.5px solid #bbf7d0;border-radius:12px;padding:14px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,0.04);">
               <div style="font-weight:bold;color:#166534;font-size:16px;">☀️ الفترة الصباحية</div>
-              <div style="font-size:18px;font-weight:bold;color:#111;margin:6px 0;">${settings.morning_price} د.ع.</div>
+              <div style="font-size:14px;font-weight:bold;color:#111;margin-top:6px;">الأحد - الأربعاء: <span style="color:#15803d;">${settings.morning_price} د.ع.</span></div>
+              <div style="font-size:13px;font-weight:bold;color:#b45309;margin:3px 0 6px;">الخميس - السبت والأعياد: ${settings.weekend_morning_price || settings.morning_price} د.ع.</div>
               <div style="font-size:12px;color:#555;">${settings.morning_time}</div>
             </div>
             <div style="background:#fff;border:1.5px solid #bbf7d0;border-radius:12px;padding:14px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,0.04);">
               <div style="font-weight:bold;color:#166534;font-size:16px;">🌙 الفترة المسائية</div>
-              <div style="font-size:18px;font-weight:bold;color:#111;margin:6px 0;">${settings.evening_price} د.ع.</div>
+              <div style="font-size:14px;font-weight:bold;color:#111;margin-top:6px;">الأحد - الأربعاء: <span style="color:#15803d;">${settings.evening_price} د.ع.</span></div>
+              <div style="font-size:13px;font-weight:bold;color:#b45309;margin:3px 0 6px;">الخميس - السبت والأعياد: ${settings.weekend_evening_price || settings.evening_price} د.ع.</div>
               <div style="font-size:12px;color:#555;">${settings.evening_time}</div>
             </div>
             <div style="background:#fff;border:1.5px solid #bbf7d0;border-radius:12px;padding:14px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,0.04);">
               <div style="font-weight:bold;color:#166534;font-size:16px;">🌟 يوم كامل</div>
-              <div style="font-size:18px;font-weight:bold;color:#111;margin:6px 0;">${settings.full_day_price} د.ع.</div>
+              <div style="font-size:14px;font-weight:bold;color:#111;margin-top:6px;">الأحد - الأربعاء: <span style="color:#15803d;">${settings.full_day_price} د.ع.</span></div>
+              <div style="font-size:13px;font-weight:bold;color:#b45309;margin:3px 0 6px;">الخميس - السبت والأعياد: ${settings.weekend_full_day_price || settings.full_day_price} د.ع.</div>
               <div style="font-size:12px;color:#555;">${settings.full_day_time}</div>
             </div>
           </div>
@@ -391,6 +425,14 @@
         selectedISO = isoStr;
         const labelWithDay = formatWithDayName(isoStr);
         const st = getDayBookingState(isoStr);
+        const dayPrices = getPricesForDate(isoStr);
+        const specialBadge = dayPrices.isSpecial ? ' 🌟 [تسعيرة نهاية الأسبوع / الأعياد]' : '';
+
+        // تحديث أسعار القائمة المنسدلة تلقائياً حسب اليوم المختار
+        periodSelect.options[0].text = `صباحي (${dayPrices.morning} د.ع.)`;
+        periodSelect.options[1].text = `مسائي (${dayPrices.evening} د.ع.)`;
+        periodSelect.options[2].text = `يوم كامل (${dayPrices.full_day} د.ع.)`;
+
         Array.from(periodSelect.options).forEach(opt => opt.disabled = false);
 
         if (st.hasFull) {
@@ -400,21 +442,21 @@
           submitBtn.innerText = '⛔ هذا التاريخ محجوز مسبقاً (اضغط لاختيار يوم آخر)';
         } else if (st.hasMorn) {
           availBox.style.background = '#fffbeb'; availBox.style.borderColor = '#f59e0b'; availBox.style.color = '#b45309';
-          availBox.innerText = `⚠️ (${labelWithDay}) — الصباحي محجوز، متاح: الفترة المسائية فقط`;
+          availBox.innerText = `⚠️ (${labelWithDay})${specialBadge} — الصباحي محجوز، متاح: الفترة المسائية فقط`;
           periodSelect.options[0].disabled = true; periodSelect.options[2].disabled = true;
           periodSelect.value = 'مسائي';
           submitBtn.style.background = '#16a34a';
           submitBtn.innerText = '✅ إرسال وتثبيت طلب الحجز';
         } else if (st.hasEve) {
           availBox.style.background = '#fffbeb'; availBox.style.borderColor = '#f59e0b'; availBox.style.color = '#b45309';
-          availBox.innerText = `⚠️ (${labelWithDay}) — المسائي محجوز، متاح: الفترة الصباحية فقط`;
+          availBox.innerText = `⚠️ (${labelWithDay})${specialBadge} — المسائي محجوز، متاح: الفترة الصباحية فقط`;
           periodSelect.options[1].disabled = true; periodSelect.options[2].disabled = true;
           periodSelect.value = 'صباحي';
           submitBtn.style.background = '#16a34a';
           submitBtn.innerText = '✅ إرسال وتثبيت طلب الحجز';
         } else {
           availBox.style.background = '#f0fdf4'; availBox.style.borderColor = '#16a34a'; availBox.style.color = '#166534';
-          availBox.innerText = `✅ (${labelWithDay}) — متاح بالكامل (صباحي / مسائي / يوم كامل)`;
+          availBox.innerText = `✅ (${labelWithDay})${specialBadge} — متاح بالكامل (صباحي / مسائي / يوم كامل)`;
           submitBtn.style.background = '#16a34a';
           submitBtn.innerText = '✅ إرسال وتثبيت طلب الحجز';
         }
@@ -442,8 +484,9 @@
           const isPast = iso < todayISO;
           const st = getDayBookingState(iso);
           const isSelected = iso === selectedISO;
+          const special = isSpecialDay(iso);
 
-          let bg = '#dcfce7', border = '#86efac', color = '#14532d', statusTxt = 'متاح';
+          let bg = '#dcfce7', border = '#86efac', color = '#14532d', statusTxt = special ? 'متاح 🌟' : 'متاح';
           if (isPast) {
             bg = '#f3f4f6'; border = '#e5e7eb'; color = '#9ca3af'; statusTxt = 'منتهي';
           } else if (st.hasFull) {
@@ -574,7 +617,7 @@
     }
 
     // =========================================================
-    // لوحة تحكم الإدارة (جميع الميزات + البحث الذكي عن الزبائن)
+    // لوحة تحكم الإدارة (جميع الميزات + الأسعار التفضيلية + الحملات)
     // =========================================================
     loadSettings();
 
@@ -632,6 +675,7 @@
         <button id="btn-online-reqs" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #2563eb;background:#eff6ff;color:#1d4ed8;font-weight:bold;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">📩 طلبات النت <span id="req-nav-badge" style="display:none;background:#2563eb;color:#fff;padding:1px 6px;border-radius:99px;font-size:11px;">0</span></button>
         <button id="btn-debts-open" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #dc2626;background:#fef2f2;color:#b91c1c;font-weight:bold;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">🔔 الديون <span id="debts-nav-badge" style="display:none;background:#dc2626;color:#fff;padding:1px 6px;border-radius:99px;font-size:11px;">0</span></button>
         <button id="btn-vip-open" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #d97706;background:#fffbeb;color:#b45309;font-weight:bold;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">⭐ VIP <span id="vip-nav-badge" style="display:none;background:#d97706;color:#fff;padding:1px 6px;border-radius:99px;font-size:11px;">0</span></button>
+        <button id="btn-campaign-open" type="button" style="padding:5px 10px;border-radius:7px;border:1.5px solid #059669;background:#ecfdf5;color:#047857;font-weight:bold;font-size:12px;cursor:pointer;">📢 حملة دعائية</button>
         <button id="btn-settings-open" type="button" style="padding:5px 11px;border-radius:7px;border:1.5px solid #374151;background:#e5e7eb;color:#111827;font-weight:bold;font-size:12px;cursor:pointer;">⚙️ الضبط والأمان</button>
       `;
 
@@ -644,6 +688,7 @@
       document.getElementById('btn-online-reqs').onclick = openOnlineRequestsModal;
       document.getElementById('btn-debts-open').onclick = openDebtsModal;
       document.getElementById('btn-vip-open').onclick = openVipModal;
+      document.getElementById('btn-campaign-open').onclick = openCampaignModal;
       document.getElementById('btn-settings-open').onclick = openSettingsModal;
 
       refreshAnalytics();
@@ -651,7 +696,7 @@
 
     async function openSettingsModal() {
       await loadSettings();
-      const overlay = createBaseModal('⚙️ إعدادات المزرعة والأسعار والأمان', '#1f2937');
+      const overlay = createBaseModal('⚙️ إعدادات المزرعة والأسعار التفضيلية والأمان', '#1f2937');
       const body = overlay.querySelector('.m-body');
       body.innerHTML = `
         <div style="background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;padding:10px;margin-bottom:12px;">
@@ -663,13 +708,35 @@
           <button id="register-bio-btn" type="button" style="background:#1e40af;color:#fff;border:none;padding:7px 14px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer;">👆 / 😊 تفعيل بصمة الوجه أو الإصبع لهذا الجهاز</button>
         </div>
 
+        <div style="background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:10px;margin-bottom:12px;">
+          <div style="font-weight:bold;color:#14532d;font-size:13px;margin-bottom:8px;">📅 أسعار الأيام العادية (الأحد – الأربعاء):</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;font-size:13px;">
+            <div><label>صباحي عادي:</label><input id="set-mp" value="${settings.morning_price}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+            <div><label>مسائي عادي:</label><input id="set-ep" value="${settings.evening_price}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+            <div><label>يوم كامل عادي:</label><input id="set-fp" value="${settings.full_day_price}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+          </div>
+        </div>
+
+        <div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:10px;margin-bottom:12px;">
+          <div style="font-weight:bold;color:#b45309;font-size:13px;margin-bottom:8px;">🌟 الأسعار التفضيلية (الخميس، الجمعة، السبت + الأعياد):</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;font-size:13px;margin-bottom:8px;">
+            <div><label>صباحي تفضيلي:</label><input id="set-wmp" value="${settings.weekend_morning_price || settings.morning_price}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+            <div><label>مسائي تفضيلي:</label><input id="set-wep" value="${settings.weekend_evening_price || settings.evening_price}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+            <div><label>يوم كامل تفضيلي:</label><input id="set-wfp" value="${settings.weekend_full_day_price || settings.full_day_price}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+          </div>
+          <div>
+            <label style="font-size:12px;font-weight:bold;">🎉 تواريخ الأعياد والمناسبات الإضافية (افصل بينها بفاصلة، مثال: 2026-12-31, 2027-01-01):</label>
+            <input id="set-holidays" value="${settings.holiday_dates || ''}" placeholder="2026-12-31, 2027-03-30" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;margin-top:3px;">
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;font-size:13px;margin-bottom:10px;">
+          <div><label>وقت الصباحي:</label><input id="set-mt" value="${settings.morning_time}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>وقت المسائي:</label><input id="set-et" value="${settings.evening_time}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>وقت اليوم الكامل:</label><input id="set-ft" value="${settings.full_day_time}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+        </div>
+
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:13px;">
-          <div><label>سعر الصباحي:</label><input id="set-mp" value="${settings.morning_price}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>وقت الصباحي:</label><input id="set-mt" value="${settings.morning_time}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>سعر المسائي:</label><input id="set-ep" value="${settings.evening_price}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>وقت المسائي:</label><input id="set-et" value="${settings.evening_time}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>سعر اليوم الكامل:</label><input id="set-fp" value="${settings.full_day_price}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>وقت اليوم الكامل:</label><input id="set-ft" value="${settings.full_day_time}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
           <div style="grid-column:1/-1;"><label>رقم الماستر كارد / زين كاش:</label><input id="set-pay" value="${settings.payment_account}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
           <div><label>رقم واتساب الإدارة:</label><input id="set-wa" value="${settings.admin_whatsapp}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
           <div><label>رمز CallMeBot API للإشعارات:</label><input id="set-api" value="${settings.callmebot_apikey || ''}" placeholder="اختياري" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
@@ -710,10 +777,14 @@
           admin_username: document.getElementById('set-adm-u').value.trim() || 'admin',
           admin_password: document.getElementById('set-adm-p').value.trim() || 'deenoor2026',
           morning_price: document.getElementById('set-mp').value,
-          morning_time: document.getElementById('set-mt').value,
           evening_price: document.getElementById('set-ep').value,
-          evening_time: document.getElementById('set-et').value,
           full_day_price: document.getElementById('set-fp').value,
+          weekend_morning_price: document.getElementById('set-wmp').value,
+          weekend_evening_price: document.getElementById('set-wep').value,
+          weekend_full_day_price: document.getElementById('set-wfp').value,
+          holiday_dates: document.getElementById('set-holidays').value.trim(),
+          morning_time: document.getElementById('set-mt').value,
+          evening_time: document.getElementById('set-et').value,
           full_day_time: document.getElementById('set-ft').value,
           payment_account: document.getElementById('set-pay').value,
           admin_whatsapp: normalizeIraqPhone(document.getElementById('set-wa').value),
@@ -722,7 +793,7 @@
         };
         await sb.from('farm_settings').update(updated).eq('id', 1);
         settings = { ...settings, ...updated };
-        alert('✅ تم حفظ جميع الإعدادات وبيانات الدخول بنجاح!');
+        alert('✅ تم حفظ جميع الإعدادات والأسعار التفضيلية بنجاح!');
         overlay.remove();
       };
     }
@@ -738,22 +809,24 @@
       }
 
       body.innerHTML = pendingRequests.map(r => {
-        const defaultPriceStr = r.period === 'صباحي' ? settings.morning_price : (r.period === 'مسائي' ? settings.evening_price : settings.full_day_price);
+        const dayPrices = getPricesForDate(r.booking_date);
+        const defaultPriceStr = r.period === 'صباحي' ? dayPrices.morning : (r.period === 'مسائي' ? dayPrices.evening : dayPrices.full_day);
         const defaultTotal = Number(String(defaultPriceStr).replace(/,/g, '')) || (Number(r.deposit_amount || 0) * 2);
         const defaultPaid = Number(r.deposit_amount || 0);
         const dateWithDay = formatWithDayName(r.booking_date);
+        const specialTag = dayPrices.isSpecial ? ' 🌟 (يوم تفضيلي/عيد)' : '';
 
         return `
           <div id="req-card-${r.id}" style="border:1.5px solid #93c5fd;border-radius:12px;padding:14px;margin-bottom:14px;background:#eff6ff;">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
               <div style="font-weight:bold;font-size:16px;color:#1e3a8a;">👤 ${r.customer_name} — 📱 ${r.phone_number}</div>
-              <div style="background:#dbeafe;color:#1e40af;padding:4px 10px;border-radius:6px;font-size:13px;font-weight:bold;">📅 ${dateWithDay} | ⏰ ${r.period}</div>
+              <div style="background:#dbeafe;color:#1e40af;padding:4px 10px;border-radius:6px;font-size:13px;font-weight:bold;">📅 ${dateWithDay}${specialTag} | ⏰ ${r.period}</div>
             </div>
 
             <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
               ${r.receipt_image_url ? `<a href="${r.receipt_image_url}" target="_blank" style="background:#fff;border:1px solid #16a34a;padding:5px 12px;border-radius:6px;text-decoration:none;color:#15803d;font-size:12px;font-weight:bold;">🧾 معاينة وصل الدفع</a>` : ''}
               ${r.identity_image_url ? `<a href="${r.identity_image_url}" target="_blank" style="background:#fff;border:1px solid #2563eb;padding:5px 12px;border-radius:6px;text-decoration:none;color:#1d4ed8;font-size:12px;font-weight:bold;">🪪 معاينة الهوية</a>` : ''}
-              <button type="button" onclick="window._toggleEditReq(${r.id})" style="background:#f59e0b;color:#fff;border:none;padding:5px 12px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer;">✏️ تعديل السعر / إضافة شروط وملاحظات</button>
+              <button type="button" onclick="window._toggleEditReq(${r.id})" style="background:#f59e0b;color:#fff;border:none;padding:5px 12px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer;">✏️ تعديل السعر (${fmtIQD(defaultTotal)}) / إضافة شروط</button>
             </div>
 
             <div id="req-edit-panel-${r.id}" style="display:none;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;margin-bottom:10px;font-size:13px;">
@@ -816,12 +889,16 @@
         }
       }
 
+      const dayPrices = getPricesForDate(req.booking_date);
+      const fallbackPriceStr = req.period === 'صباحي' ? dayPrices.morning : (req.period === 'مسائي' ? dayPrices.evening : dayPrices.full_day);
+      const fallbackTotal = Number(String(fallbackPriceStr).replace(/,/g, '')) || (Number(req.deposit_amount || 0) * 2);
+
       const totalInput = document.getElementById(`req-total-${reqId}`);
       const paidInput = document.getElementById(`req-paid-${reqId}`);
       const addrInput = document.getElementById(`req-addr-${reqId}`);
       const notesInput = document.getElementById(`req-notes-${reqId}`);
 
-      const totalNum = totalInput ? Number(totalInput.value || 0) : (Number(req.deposit_amount || 0) * 2);
+      const totalNum = totalInput ? Number(totalInput.value || 0) : fallbackTotal;
       const paidNum = paidInput ? Number(paidInput.value || 0) : Number(req.deposit_amount || 0);
       const remNum = Math.max(0, totalNum - paidNum);
       const addressVal = (addrInput && addrInput.value.trim()) ? addrInput.value.trim() : 'حجز إلكتروني - مزرعة دينور';
@@ -863,6 +940,99 @@
       document.getElementById('farm-generic-modal')?.remove();
       refreshAnalytics();
     };
+
+    // نافذة الحملات الدعائية الخاصة لجميع الزبائن بدون كروب مشترك
+    async function openCampaignModal() {
+      const { data } = await sb.from('bookings').select('customer_name, phone_number').order('id', { ascending: false });
+      const uniqueMap = new Map();
+      (data || []).forEach(row => {
+        const name = (row.customer_name || '').trim();
+        const wa = normalizeIraqPhone(row.phone_number);
+        if (!name || name === 'صيانة' || wa.length < 10) return;
+        if (!uniqueMap.has(wa)) {
+          uniqueMap.set(wa, { customer_name: name, phone: wa });
+        } else if (name.length > uniqueMap.get(wa).customer_name.length) {
+          uniqueMap.get(wa).customer_name = name;
+        }
+      });
+
+      const customers = Array.from(uniqueMap.values());
+      const sentSet = new Set();
+
+      const overlay = createBaseModal(`📢 حملة دعائية خاصة لجميع الزبائن (${customers.length} رقم فريد)`, '#047857');
+      const body = overlay.querySelector('.m-body');
+
+      body.innerHTML = `
+        <div style="background:#ecfdf5;border:1px solid #6ee7b7;border-radius:8px;padding:10px;margin-bottom:12px;font-size:12px;color:#065f46;">
+          🔒 <strong>خصوصية 100%:</strong> تُرسل الرسائل كمحادثات فردية خاصة لكل زبون على حدة دون أي كروب مشترك ودون أن يرى أحد أرقام الآخرين.
+        </div>
+
+        <label style="display:block;font-weight:bold;font-size:13px;margin-bottom:4px;">نص الرسالة الدعائية (استخدم {الاسم} لإدراج اسم كل زبون تلقائياً):</label>
+        <textarea id="camp-msg-text" rows="3" style="width:100%;box-sizing:border-box;padding:9px;border:1.5px solid #10b981;border-radius:8px;margin-bottom:10px;font-family:inherit;">مرحباً {الاسم} 🌿، يسعدنا دعوتكم لزيارة مزرعة دينور DeeNooR والاستمتاع بأجوائنا العائلية المميزة. للحجز والاستعلام المباشر: https://vercel.app ✨</textarea>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+          <button id="camp-next-btn" type="button" style="flex:1;background:#16a34a;color:#fff;border:none;padding:10px 14px;border-radius:8px;font-weight:bold;cursor:pointer;font-size:13px;">🚀 إرسال للزبون التالي (0 / ${customers.length})</button>
+          <button id="camp-vcf-btn" type="button" style="background:#1e40af;color:#fff;border:none;padding:10px 14px;border-radius:8px;font-weight:bold;cursor:pointer;font-size:13px;">📥 تنزيل ملف جهات اتصال (VCF) للبث الجماعي</button>
+        </div>
+
+        <div id="camp-list-container" style="max-height:320px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:8px;"></div>
+      `;
+
+      const renderCustomerRows = () => {
+        const tpl = document.getElementById('camp-msg-text').value;
+        const container = document.getElementById('camp-list-container');
+        container.innerHTML = customers.map((c, idx) => {
+          const isSent = sentSet.has(c.phone);
+          const msg = tpl.replace(/\{الاسم\}/g, c.customer_name);
+          const href = 'https://' + 'wa.me/' + c.phone + '?text=' + encodeURIComponent(msg);
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #f3f4f6;background:${isSent ? '#f0fdf4' : '#fff'};">
+              <div>
+                <span style="font-weight:bold;font-size:13px;">${idx + 1}. ${c.customer_name}</span>
+                <span style="color:#6b7280;font-size:12px;margin-right:6px;">(${c.phone})</span>
+              </div>
+              <a href="${href}" target="_blank" data-wa="${c.phone}" class="camp-send-link" style="background:${isSent ? '#6b7280' : '#16a34a'};color:#fff;padding:5px 12px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:bold;">
+                ${isSent ? '✅ تم الإرسال' : '💬 إرسال خاص'}
+              </a>
+            </div>
+          `;
+        }).join('') || '<div style="padding:20px;text-align:center;color:#666;">لا توجد أرقام زبائن مسجلة بعد.</div>';
+
+        document.getElementById('camp-next-btn').innerText = `🚀 إرسال للزبون التالي (${sentSet.size} / ${customers.length})`;
+
+        Array.from(container.querySelectorAll('.camp-send-link')).forEach(a => {
+          a.onclick = () => {
+            sentSet.add(a.dataset.wa);
+            setTimeout(renderCustomerRows, 300);
+          };
+        });
+      };
+
+      document.getElementById('camp-msg-text').oninput = renderCustomerRows;
+      renderCustomerRows();
+
+      document.getElementById('camp-next-btn').onclick = () => {
+        const nextCust = customers.find(c => !sentSet.has(c.phone));
+        if (!nextCust) return alert('🎉 تم الإرسال لجميع الزبائن في القائمة بنجاح!');
+        sentSet.add(nextCust.phone);
+        const tpl = document.getElementById('camp-msg-text').value;
+        const msg = tpl.replace(/\{الاسم\}/g, nextCust.customer_name);
+        const href = 'https://' + 'wa.me/' + nextCust.phone + '?text=' + encodeURIComponent(msg);
+        window.open(href, '_blank');
+        renderCustomerRows();
+      };
+
+      document.getElementById('camp-vcf-btn').onclick = () => {
+        const vcfLines = customers.map(c =>
+          `BEGIN:VCARD\nVERSION:3.0\nFN:دينور - ${c.customer_name}\nTEL;TYPE=CELL:+${c.phone}\nEND:VCARD`
+        ).join('\n');
+        const blob = new Blob([vcfLines], { type: 'text/vcard;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'DeeNooR_Customers.vcf';
+        a.click();
+      };
+    }
 
     async function openDebtsModal() {
       await refreshAnalytics();
