@@ -84,12 +84,26 @@
       return text;
     }
 
-    const isAdminMode = sessionStorage.getItem('deenoor_admin') === '1' || window.location.search.includes('admin=1');
-    if (window.location.search.includes('admin=1')) sessionStorage.setItem('deenoor_admin', '1');
+           const ADMIN_PASSCODE = '2026'; // الرمز السري للإدارة
+    const urlHasAdmin = window.location.search.includes('admin=1');
+    let isAdminUnlocked = sessionStorage.getItem('deenoor_admin_unlocked') === '1';
 
-    if (!isAdminMode) {
+    if (urlHasAdmin && !isAdminUnlocked) {
+      const entered = prompt('🔐 منطقة محمية لإدارة مزرعة دينور — أدخل الرمز السري:');
+      if (entered === ADMIN_PASSCODE) {
+        sessionStorage.setItem('deenoor_admin_unlocked', '1');
+        isAdminUnlocked = true;
+      } else {
+        alert('❌ الرمز السري غير صحيح!');
+        window.location.href = window.location.pathname;
+        return;
+      }
+    }
+
+    if (!isAdminUnlocked) {
       document.title = 'مزرعة دينور DeeNooR ترحب بكم';
       renderPublicBookingPortal();
+      setTimeout(() => { document.getElementById('enter-admin-btn')?.remove(); }, 200);
       return;
     }
 
