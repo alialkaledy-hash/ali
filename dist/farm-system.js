@@ -32,6 +32,7 @@
 
     let debtsCache = [], vipCache = [], pendingRequests = [];
     const fmtIQD = n => Number(n || 0).toLocaleString('en-US') + ' د.ع.';
+    const cleanPriceStr = p => String(p || '0').replace(/د\.ع\.?/g, '').trim();
 
     function normalizeIraqPhone(raw) {
       let ph = String(raw || '').replace(/\D/g, '');
@@ -70,9 +71,9 @@
       const special = isSpecialDay(isoDate);
       return {
         isSpecial: special,
-        morning: special ? (settings.weekend_morning_price || settings.morning_price) : settings.morning_price,
-        evening: special ? (settings.weekend_evening_price || settings.evening_price) : settings.evening_price,
-        full_day: special ? (settings.weekend_full_day_price || settings.full_day_price) : settings.full_day_price
+        morning: cleanPriceStr(special ? (settings.weekend_morning_price || settings.morning_price) : settings.morning_price),
+        evening: cleanPriceStr(special ? (settings.weekend_evening_price || settings.evening_price) : settings.evening_price),
+        full_day: cleanPriceStr(special ? (settings.weekend_full_day_price || settings.full_day_price) : settings.full_day_price)
       };
     }
 
@@ -274,7 +275,7 @@
         document.getElementById('back-to-login-btn').click();
       };
     }
-    // واجهة الزبائن العامة (تشمل معرض صور المزرعة + التقويم + الأسعار التفضيلية)
+    // واجهة الزبائن العامة (تشمل معرض الصور التفاعلي Lightbox + السحب + التقويم)
     async function renderPublicBookingPortal() {
       await loadSettings();
       const root = document.getElementById('root');
@@ -293,20 +294,89 @@
       let viewMonth = todayObj.getMonth();
       let selectedISO = todayISO;
 
-      let galleryHtml = '';
+      let galleryImgs = [];
       try {
-        const imgs = JSON.parse(settings.gallery_images || '[]');
-        if (Array.isArray(imgs) && imgs.length > 0) {
-          galleryHtml = `
-            <div style="background:#fff;border:1.5px solid #bbf7d0;border-radius:14px;padding:14px;margin-bottom:18px;box-shadow:0 4px 14px rgba(0,0,0,0.05);">
-              <div style="font-weight:bold;color:#14532d;font-size:15px;margin-bottom:10px;">📸 جولة مصورة في مزرعة دينور DeeNooR (اضغط على أي صورة للتكبير):</div>
-              <div style="display:flex;gap:10px;overflow-x:auto;padding-bottom:6px;">
-                ${imgs.map(url => `<img src="${url}" onclick="window.open('${url}','_blank')" style="width:170px;height:120px;object-fit:cover;border-radius:10px;border:1.5px solid #86efac;cursor:pointer;flex-shrink:0;" />`).join('')}
-              </div>
-            </div>
-          `;
-        }
+        const parsed = JSON.parse(settings.gallery_images || '[]');
+        if (Array.isArray(parsed)) galleryImgs = parsed;
       } catch (e) {}
+
+      let galleryHtml = '';
+      if (galleryImgs.length > 0) {
+        galleryHtml = `
+          <div style="background:#fff;border:1.5px solid #bbf7d0;border-radius:14px;padding:14px;margin-bottom:18px;box-shadow:0 4px 14px rgba(0,0,0,0.05);">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+              <div style="font-weight:bold;color:#14532d;font-size:15px;">📸 جولة مصورة في مزرعة دينور DeeNooR (${galleryImgs.length} صور):</div>
+              <button type="button" onclick="window._openGalleryViewer(0)" style="background:#16a34a;color:#fff;border:none;padding:5px 12px;border-radius:7px;font-size:12px;font-weight:bold;cursor:pointer;">🔍 تصفح الصور بالحجم الكامل</button>
+            </div>
+            <div style="display:flex;gap:10px;overflow-x:auto;padding-bottom:6px;">
+              ${galleryImgs.map((url, idx) => `<img src="${url}" onclick="window._openGalleryViewer(${idx})" style="width:170px;height:120px;object-fit:cover;border-radius:10px;border:1.5px solid #86efac;cursor:pointer;flex-shrink:0;" />`).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      window._openGalleryViewer = (startIndex = 0) => {
+        if (!galleryImgs.length) return;
+        document.getElementById('deenoor-lightbox')?.remove();
+        let curIdx = startIndex;
+
+        const lb = document.createElement('div');
+        lb.id = 'deenoor-lightbox';
+        lb.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.92);z-index:999999;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:15px;direction:rtl;user-select:none;';
+        lb.innerHTML = `
+          <div style="width:100%;max-width:900px;display:flex;justify-content:space-between;align-items:center;color:#fff;margin-bottom:10px;">
+            <span id="lb-counter" style="font-weight:bold;font-size:15px;background:rgba(255,255,255,0.15);padding:4px 12px;border-radius:8px;"></span>
+            <button id="lb-close" style="background:#dc2626;color:#fff;border:none;padding:6px 14px;border-radius:8px;font-weight:bold;cursor:pointer;font-size:14px;">✕ إغلاق</button>
+          </div>
+          <div style="position:relative;width:100%;max-width:900px;display:flex;align-items:center;justify-content:center;">
+            <button id="lb-prev" style="position:absolute;right:8px;background:rgba(22,163,74,0.88);color:#fff;border:none;width:44px;height:44px;border-radius:50%;font-size:20px;font-weight:bold;cursor:pointer;z-index:2;">▶</button>
+            <img id="lb-img" style="max-width:100%;max-height:74vh;border-radius:12px;object-fit:contain;box-shadow:0 10px 30px rgba(0,0,0,0.5);" />
+            <button id="lb-next" style="position:absolute;left:8px;background:rgba(22,163,74,0.88);color:#fff;border:none;width:44px;height:44px;border-radius:50%;font-size:20px;font-weight:bold;cursor:pointer;z-index:2;">◀</button>
+          </div>
+          <div style="color:#d1d5db;font-size:12px;margin-top:10px;">اسحب الصورة يميناً أو يساراً للتنقل، أو استخدم أزرار الأسهم</div>
+        `;
+        document.body.appendChild(lb);
+
+        const updateLb = () => {
+          document.getElementById('lb-img').src = galleryImgs[curIdx];
+          document.getElementById('lb-counter').innerText = `صورة ${curIdx + 1} من ${galleryImgs.length}`;
+        };
+        const goNext = () => { curIdx = (curIdx + 1) % galleryImgs.length; updateLb(); };
+        const goPrev = () => { curIdx = (curIdx - 1 + galleryImgs.length) % galleryImgs.length; updateLb(); };
+
+        document.getElementById('lb-next').onclick = goNext;
+        document.getElementById('lb-prev').onclick = goPrev;
+        document.getElementById('lb-close').onclick = () => lb.remove();
+        lb.onclick = (e) => { if (e.target === lb) lb.remove(); };
+
+        let touchStartX = 0;
+        const imgEl = document.getElementById('lb-img');
+        imgEl.addEventListener('touchstart', e => { touchStartX = e.changedTouches[0].screenX; }, { passive: true });
+        imgEl.addEventListener('touchend', e => {
+          const diff = e.changedTouches[0].screenX - touchStartX;
+          if (Math.abs(diff) > 40) {
+            if (diff > 0) goNext();
+            else goPrev();
+          }
+        }, { passive: true });
+
+        const keyHandler = (e) => {
+          if (!document.getElementById('deenoor-lightbox')) return document.removeEventListener('keydown', keyHandler);
+          if (e.key === 'ArrowLeft') goNext();
+          else if (e.key === 'ArrowRight') goPrev();
+          else if (e.key === 'Escape') lb.remove();
+        };
+        document.addEventListener('keydown', keyHandler);
+
+        updateLb();
+      };
+
+      const mReg = cleanPriceStr(settings.morning_price);
+      const mWknd = cleanPriceStr(settings.weekend_morning_price || settings.morning_price);
+      const eReg = cleanPriceStr(settings.evening_price);
+      const eWknd = cleanPriceStr(settings.weekend_evening_price || settings.evening_price);
+      const fReg = cleanPriceStr(settings.full_day_price);
+      const fWknd = cleanPriceStr(settings.weekend_full_day_price || settings.full_day_price);
 
       portal.innerHTML = `
         <div style="background:linear-gradient(135deg,#14532d,#166534);color:white;padding:18px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;box-shadow:0 4px 12px rgba(0,0,0,0.15);">
@@ -323,20 +393,20 @@
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:18px;">
             <div style="background:#fff;border:1.5px solid #bbf7d0;border-radius:12px;padding:14px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,0.04);">
               <div style="font-weight:bold;color:#166534;font-size:16px;">☀️ الفترة الصباحية</div>
-              <div style="font-size:14px;font-weight:bold;color:#111;margin-top:6px;">الأحد - الأربعاء: <span style="color:#15803d;">${settings.morning_price} د.ع.</span></div>
-              <div style="font-size:13px;font-weight:bold;color:#b45309;margin:3px 0 6px;">الخميس - السبت والأعياد: ${settings.weekend_morning_price || settings.morning_price} د.ع.</div>
+              <div style="font-size:14px;font-weight:bold;color:#111;margin-top:6px;">الأحد - الأربعاء: <span style="color:#15803d;">${mReg} د.ع.</span></div>
+              <div style="font-size:13px;font-weight:bold;color:#b45309;margin:3px 0 6px;">الخميس - السبت والأعياد: ${mWknd} د.ع.</div>
               <div style="font-size:12px;color:#555;">${settings.morning_time}</div>
             </div>
             <div style="background:#fff;border:1.5px solid #bbf7d0;border-radius:12px;padding:14px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,0.04);">
               <div style="font-weight:bold;color:#166534;font-size:16px;">🌙 الفترة المسائية</div>
-              <div style="font-size:14px;font-weight:bold;color:#111;margin-top:6px;">الأحد - الأربعاء: <span style="color:#15803d;">${settings.evening_price} د.ع.</span></div>
-              <div style="font-size:13px;font-weight:bold;color:#b45309;margin:3px 0 6px;">الخميس - السبت والأعياد: ${settings.weekend_evening_price || settings.evening_price} د.ع.</div>
+              <div style="font-size:14px;font-weight:bold;color:#111;margin-top:6px;">الأحد - الأربعاء: <span style="color:#15803d;">${eReg} د.ع.</span></div>
+              <div style="font-size:13px;font-weight:bold;color:#b45309;margin:3px 0 6px;">الخميس - السبت والأعياد: ${eWknd} د.ع.</div>
               <div style="font-size:12px;color:#555;">${settings.evening_time}</div>
             </div>
             <div style="background:#fff;border:1.5px solid #bbf7d0;border-radius:12px;padding:14px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,0.04);">
               <div style="font-weight:bold;color:#166534;font-size:16px;">🌟 يوم كامل</div>
-              <div style="font-size:14px;font-weight:bold;color:#111;margin-top:6px;">الأحد - الأربعاء: <span style="color:#15803d;">${settings.full_day_price} د.ع.</span></div>
-              <div style="font-size:13px;font-weight:bold;color:#b45309;margin:3px 0 6px;">الخميس - السبت والأعياد: ${settings.weekend_full_day_price || settings.full_day_price} د.ع.</div>
+              <div style="font-size:14px;font-weight:bold;color:#111;margin-top:6px;">الأحد - الأربعاء: <span style="color:#15803d;">${fReg} د.ع.</span></div>
+              <div style="font-size:13px;font-weight:bold;color:#b45309;margin:3px 0 6px;">الخميس - السبت والأعياد: ${fWknd} د.ع.</div>
               <div style="font-size:12px;color:#555;">${settings.full_day_time}</div>
             </div>
           </div>
@@ -380,9 +450,9 @@
               <div>
                 <label style="display:block;font-weight:bold;font-size:13px;margin-bottom:4px;">الفترة المطلوبة *</label>
                 <select id="pub-period" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #ccc;border-radius:8px;font-size:14px;background:#fff;">
-                  <option value="صباحي">صباحي (${settings.morning_price} د.ع.)</option>
-                  <option value="مسائي">مسائي (${settings.evening_price} د.ع.)</option>
-                  <option value="يوم كامل">يوم كامل (${settings.full_day_price} د.ع.)</option>
+                  <option value="صباحي">صباحي (${mReg} د.ع.)</option>
+                  <option value="مسائي">مسائي (${eReg} د.ع.)</option>
+                  <option value="يوم كامل">يوم كامل (${fReg} د.ع.)</option>
                 </select>
               </div>
               <div>
@@ -722,20 +792,20 @@
         </div>
 
         <div style="background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:10px;margin-bottom:12px;">
-          <div style="font-weight:bold;color:#14532d;font-size:13px;margin-bottom:8px;">📅 أسعار الأيام العادية (الأحد – الأربعاء):</div>
+          <div style="font-weight:bold;color:#14532d;font-size:13px;margin-bottom:8px;">📅 أسعار الأيام العادية (الأحد – الأربعاء) — اكتب الرقم فقط:</div>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;font-size:13px;">
-            <div><label>صباحي عادي:</label><input id="set-mp" value="${settings.morning_price}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
-            <div><label>مسائي عادي:</label><input id="set-ep" value="${settings.evening_price}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
-            <div><label>يوم كامل عادي:</label><input id="set-fp" value="${settings.full_day_price}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+            <div><label>صباحي عادي:</label><input id="set-mp" value="${cleanPriceStr(settings.morning_price)}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+            <div><label>مسائي عادي:</label><input id="set-ep" value="${cleanPriceStr(settings.evening_price)}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+            <div><label>يوم كامل عادي:</label><input id="set-fp" value="${cleanPriceStr(settings.full_day_price)}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
           </div>
         </div>
 
         <div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:10px;margin-bottom:12px;">
           <div style="font-weight:bold;color:#b45309;font-size:13px;margin-bottom:8px;">🌟 الأسعار التفضيلية (الخميس، الجمعة، السبت + الأعياد):</div>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;font-size:13px;margin-bottom:8px;">
-            <div><label>صباحي تفضيلي:</label><input id="set-wmp" value="${settings.weekend_morning_price || settings.morning_price}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
-            <div><label>مسائي تفضيلي:</label><input id="set-wep" value="${settings.weekend_evening_price || settings.evening_price}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
-            <div><label>يوم كامل تفضيلي:</label><input id="set-wfp" value="${settings.weekend_full_day_price || settings.full_day_price}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+            <div><label>صباحي تفضيلي:</label><input id="set-wmp" value="${cleanPriceStr(settings.weekend_morning_price || settings.morning_price)}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+            <div><label>مسائي تفضيلي:</label><input id="set-wep" value="${cleanPriceStr(settings.weekend_evening_price || settings.evening_price)}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+            <div><label>يوم كامل تفضيلي:</label><input id="set-wfp" value="${cleanPriceStr(settings.weekend_full_day_price || settings.full_day_price)}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
           </div>
           <div>
             <label style="font-size:12px;font-weight:bold;">🎉 تواريخ الأعياد والمناسبات الإضافية (افصل بينها بفاصلة):</label>
@@ -845,12 +915,12 @@
         const updated = {
           admin_username: document.getElementById('set-adm-u').value.trim() || 'admin',
           admin_password: document.getElementById('set-adm-p').value.trim() || 'deenoor2026',
-          morning_price: document.getElementById('set-mp').value,
-          evening_price: document.getElementById('set-ep').value,
-          full_day_price: document.getElementById('set-fp').value,
-          weekend_morning_price: document.getElementById('set-wmp').value,
-          weekend_evening_price: document.getElementById('set-wep').value,
-          weekend_full_day_price: document.getElementById('set-wfp').value,
+          morning_price: cleanPriceStr(document.getElementById('set-mp').value),
+          evening_price: cleanPriceStr(document.getElementById('set-ep').value),
+          full_day_price: cleanPriceStr(document.getElementById('set-fp').value),
+          weekend_morning_price: cleanPriceStr(document.getElementById('set-wmp').value),
+          weekend_evening_price: cleanPriceStr(document.getElementById('set-wep').value),
+          weekend_full_day_price: cleanPriceStr(document.getElementById('set-wfp').value),
           holiday_dates: document.getElementById('set-holidays').value.trim(),
           morning_time: document.getElementById('set-mt').value,
           evening_time: document.getElementById('set-et').value,
@@ -866,6 +936,7 @@
         overlay.remove();
       };
     }
+
     async function openOnlineRequestsModal() {
       await refreshAnalytics();
       await loadSettings();
@@ -926,7 +997,6 @@
         `;
       }).join('');
     }
-
     window._toggleEditReq = (reqId) => {
       const panel = document.getElementById(`req-edit-panel-${reqId}`);
       if (panel) panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
