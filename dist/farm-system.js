@@ -91,7 +91,7 @@
       return await sendWhatsAppAlert(text);
     }
 
-    // نافذة تسجيل دخول الإدارة المؤمّنة بالكامل (بدون تسريب روابط)
+    // نافذة تسجيل دخول الإدارة المؤمّنة بالكامل
     async function openAdminLoginModal() {
       await loadSettings();
       document.getElementById('deenoor-login-modal')?.remove();
@@ -381,7 +381,7 @@
 
       function getDayBookingState(isoStr) {
         const periods = bookedSlots.filter(s => s.booking_date === isoStr).map(b => b.period);
-        const hasFull = periods.includes('full') || periods.includes('full_day') || periods.includes('يوم كامل') || (periods.includes('morning') && periods.includes('evening')) || (periods.includes('صباحي') && periods.includes('مسائي'));
+        const hasFull = periods.includes('fullDay') || periods.includes('full') || periods.includes('full_day') || periods.includes('يوم كامل') || (periods.includes('morning') && periods.includes('evening')) || (periods.includes('صباحي') && periods.includes('مسائي'));
         const hasMorn = periods.includes('morning') || periods.includes('صباحي');
         const hasEve = periods.includes('evening') || periods.includes('مسائي');
         return { hasFull, hasMorn, hasEve };
@@ -525,7 +525,7 @@
 
         const { data: liveSlots } = await sb.rpc('get_booked_slots');
         const liveTaken = (liveSlots || []).filter(s => s.booking_date === selectedISO).map(b => b.period);
-        const conflict = liveTaken.includes('full') || liveTaken.includes('full_day') || (period === 'يوم كامل' && liveTaken.length > 0) ||
+        const conflict = liveTaken.includes('fullDay') || liveTaken.includes('full') || liveTaken.includes('full_day') || (period === 'يوم كامل' && liveTaken.length > 0) ||
           (period === 'صباحي' && (liveTaken.includes('morning') || liveTaken.includes('صباحي'))) ||
           (period === 'مسائي' && (liveTaken.includes('evening') || liveTaken.includes('مسائي')));
 
@@ -574,7 +574,7 @@
     }
 
     // =========================================================
-    // لوحة تحكم الإدارة (جميع الميزات + تغيير اليوزر والباسوورد + البصمة)
+    // لوحة تحكم الإدارة (جميع الميزات + البحث الذكي عن الزبائن)
     // =========================================================
     loadSettings();
 
@@ -794,7 +794,7 @@
     window._approveReq = async (reqId) => {
       const req = pendingRequests.find(x => x.id === reqId);
       if (!req) return;
-      const pMap = { 'صباحي': 'morning', 'مسائي': 'evening', 'يوم كامل': 'full' };
+      const pMap = { 'صباحي': 'morning', 'مسائي': 'evening', 'يوم كامل': 'fullDay' };
       const dbPeriod = pMap[req.period] || req.period;
 
       const { data: existingBookings } = await sb.from('bookings')
@@ -804,9 +804,10 @@
       if (existingBookings && existingBookings.length > 0) {
         const takenPeriods = existingBookings.map(b => b.period);
         const isConflict =
+          takenPeriods.includes('fullDay') ||
           takenPeriods.includes('full') ||
           takenPeriods.includes('full_day') ||
-          dbPeriod === 'full' ||
+          dbPeriod === 'fullDay' ||
           takenPeriods.includes(dbPeriod);
 
         if (isConflict) {
@@ -839,7 +840,7 @@
       }]);
 
       if (error) {
-        alert(`❌ عذراً، هذا التاريخ (${formatWithDayName(req.booking_date)}) محجوز مسبقاً!`);
+        alert(`❌ تعذر تثبيت الحجز: ${error.message}`);
         return;
       }
 
@@ -1050,45 +1051,141 @@
           modal = modal.parentElement;
         }
         if (modal && !modal.querySelector('#tenant-photo-box')) {
+          const isNewBooking = (modal.innerText || '').includes('حجز جديد');
+
           const box = document.createElement('div');
           box.id = 'tenant-photo-box';
-          box.style.cssText = 'margin:10px 0;padding:10px;border:1.5px dashed #16a34a;border-radius:10px;background:#f0fdf4;display:grid;grid-template-columns:1fr 1fr;gap:8px;';
+          box.style.cssText = 'margin:10px 0;padding:10px;border:1.5px dashed #16a34a;border-radius:10px;background:#f0fdf4;';
           box.innerHTML = `
-            <div style="background:#fff;padding:8px;border-radius:8px;text-align:center;border:1px solid #bbf7d0;">
-              <label for="f-doc1" style="background:#16a34a;color:#fff;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:bold;display:block;">📷 صورة الهوية (مضغوطة)</label>
-              <input type="file" id="f-doc1" accept="image/*" style="display:none;">
-              <div id="st-doc1" style="font-size:11px;color:#666;margin-top:4px;">لا توجد صورة</div>
-              <img id="pr-doc1" style="display:none;width:75px;height:75px;object-fit:cover;margin:6px auto 0;border-radius:6px;cursor:pointer;">
-            </div>
-            <div style="background:#fff;padding:8px;border-radius:8px;text-align:center;border:1px solid #bfdbfe;">
-              <label for="f-doc2" style="background:#2563eb;color:#fff;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:bold;display:block;">📄 مستمسك / وصل آخر</label>
-              <input type="file" id="f-doc2" accept="image/*" style="display:none;">
-              <div id="st-doc2" style="font-size:11px;color:#666;margin-top:4px;">لا توجد صورة</div>
-              <img id="pr-doc2" style="display:none;width:75px;height:75px;object-fit:cover;margin:6px auto 0;border-radius:6px;cursor:pointer;">
+            <div id="repeat-cust-hint" style="display:none;background:#fef3c7;color:#92400e;padding:6px 10px;border-radius:6px;font-size:12px;font-weight:bold;margin-bottom:8px;"></div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div style="background:#fff;padding:8px;border-radius:8px;text-align:center;border:1px solid #bbf7d0;">
+                <label for="f-doc1" style="background:#16a34a;color:#fff;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:bold;display:block;">📷 صورة الهوية (مضغوطة)</label>
+                <input type="file" id="f-doc1" accept="image/*" style="display:none;">
+                <div id="st-doc1" style="font-size:11px;color:#666;margin-top:4px;">لا توجد صورة</div>
+                <img id="pr-doc1" style="display:none;width:75px;height:75px;object-fit:cover;margin:6px auto 0;border-radius:6px;cursor:pointer;">
+              </div>
+              <div style="background:#fff;padding:8px;border-radius:8px;text-align:center;border:1px solid #bfdbfe;">
+                <label for="f-doc2" style="background:#2563eb;color:#fff;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:bold;display:block;">📄 مستمسك / وصل آخر</label>
+                <input type="file" id="f-doc2" accept="image/*" style="display:none;">
+                <div id="st-doc2" style="font-size:11px;color:#666;margin-top:4px;">لا توجد صورة</div>
+                <img id="pr-doc2" style="display:none;width:75px;height:75px;object-fit:cover;margin:6px auto 0;border-radius:6px;cursor:pointer;">
+              </div>
             </div>
           `;
           actionBtn.parentElement.parentElement.insertBefore(box, actionBtn.parentElement);
 
+          const inps = Array.from(modal.querySelectorAll('input:not([type="file"]), textarea'));
+          const nameInput = inps[0];
+          const phoneInput = inps[1];
+          const addrInput = inps[2];
+
           const getInfo = () => {
-            const inps = Array.from(modal.querySelectorAll('input:not([type="file"])'));
             const txt = modal.innerText || '';
             const m = txt.match(/(\d{2}-\d{2}-\d{4})/);
             const per = txt.includes('صباحي') ? 'صباحي' : (txt.includes('مسائي') ? 'مسائي' : 'يوم كامل');
-            return { customer_name: inps[0]?.value.trim() || '', phone_number: inps[1]?.value.trim() || '', booking_date: m ? m[1] : '', period: per };
+            return {
+              customer_name: nameInput?.value.trim() || '',
+              phone_number: phoneInput?.value.trim() || '',
+              booking_date: m ? m[1] : '',
+              period: per
+            };
           };
 
-          const loadImgs = async () => {
-            const info = getInfo();
-            let q = sb.from('tenant_images').select('*').order('id', { ascending: false }).limit(1);
-            if (info.booking_date && info.period) q = q.eq('booking_date', info.booking_date).eq('period', info.period);
-            else if (info.customer_name) q = q.ilike('customer_name', `%${info.customer_name}%`);
-            const { data } = await q;
-            if (data && data[0]) {
-              if (data[0].image_url) { const p = box.querySelector('#pr-doc1'); p.src = data[0].image_url; p.style.display = 'block'; p.onclick = () => window.open(data[0].image_url, '_blank'); box.querySelector('#st-doc1').innerText = '✅ محفوظة'; }
-              if (data[0].other_document_url) { const p = box.querySelector('#pr-doc2'); p.src = data[0].other_document_url; p.style.display = 'block'; p.onclick = () => window.open(data[0].other_document_url, '_blank'); box.querySelector('#st-doc2').innerText = '✅ محفوظة'; }
+          const resetPhotosUI = () => {
+            ['1', '2'].forEach(n => {
+              const p = box.querySelector(`#pr-doc${n}`);
+              p.src = ''; p.style.display = 'none';
+              box.querySelector(`#st-doc${n}`).innerText = 'لا توجد صورة';
+            });
+            box.querySelector('#repeat-cust-hint').style.display = 'none';
+          };
+
+          const showCustomerPhotos = (rec, fromPreviousVisit = false) => {
+            resetPhotosUI();
+            if (!rec) return;
+            let hasAny = false;
+            if (rec.image_url) {
+              const p = box.querySelector('#pr-doc1');
+              p.src = rec.image_url; p.style.display = 'block';
+              p.onclick = () => window.open(rec.image_url, '_blank');
+              box.querySelector('#st-doc1').innerText = fromPreviousVisit ? '✅ مسترجعة من زيارة سابقة' : '✅ محفوظة';
+              hasAny = true;
+            }
+            if (rec.other_document_url) {
+              const p = box.querySelector('#pr-doc2');
+              p.src = rec.other_document_url; p.style.display = 'block';
+              p.onclick = () => window.open(rec.other_document_url, '_blank');
+              box.querySelector('#st-doc2').innerText = fromPreviousVisit ? '✅ مسترجعة من زيارة سابقة' : '✅ محفوظة';
+              hasAny = true;
+            }
+            if (hasAny && fromPreviousVisit) {
+              const hint = box.querySelector('#repeat-cust-hint');
+              hint.style.display = 'block';
+              hint.innerText = `⭐ زبون سابق (${rec.customer_name}): تم استرجاع مستمسكاته المحفوظة تلقائياً!`;
             }
           };
-          setTimeout(loadImgs, 300);
+
+          const lookupCustomerHistory = async () => {
+            const info = getInfo();
+
+            if (!isNewBooking && info.booking_date && info.period) {
+              const { data } = await sb.from('tenant_images')
+                .select('*')
+                .eq('booking_date', info.booking_date)
+                .eq('period', info.period)
+                .order('id', { ascending: false })
+                .limit(1);
+              if (data && data[0] && (!info.customer_name || (data[0].customer_name || '').includes(info.customer_name))) {
+                showCustomerPhotos(data[0], false);
+                return;
+              }
+            }
+
+            if (info.customer_name.length >= 4 || info.phone_number.length >= 7) {
+              let bQuery = sb.from('bookings').select('customer_name, phone_number, address').order('id', { ascending: false }).limit(1);
+              if (info.phone_number.length >= 7) bQuery = bQuery.ilike('phone_number', `%${info.phone_number}%`);
+              else bQuery = bQuery.ilike('customer_name', `%${info.customer_name}%`);
+
+              const { data: prevBookings } = await bQuery;
+              if (prevBookings && prevBookings[0]) {
+                const pb = prevBookings[0];
+                if (phoneInput && !phoneInput.value.trim() && pb.phone_number) {
+                  phoneInput.value = pb.phone_number;
+                  phoneInput.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                if (addrInput && !addrInput.value.trim() && pb.address) {
+                  addrInput.value = pb.address;
+                  addrInput.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+              }
+
+              let imgQuery = sb.from('tenant_images').select('*').order('id', { ascending: false }).limit(1);
+              if (info.phone_number.length >= 7) imgQuery = imgQuery.ilike('phone_number', `%${info.phone_number}%`);
+              else imgQuery = imgQuery.ilike('customer_name', `%${info.customer_name}%`);
+
+              const { data: prevImgs } = await imgQuery;
+              if (prevImgs && prevImgs[0]) {
+                showCustomerPhotos(prevImgs[0], true);
+              } else {
+                resetPhotosUI();
+              }
+            } else {
+              resetPhotosUI();
+            }
+          };
+
+          if (!isNewBooking) {
+            setTimeout(lookupCustomerHistory, 300);
+          }
+
+          let searchTimer = null;
+          const triggerSearch = () => {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(lookupCustomerHistory, 500);
+          };
+          if (nameInput) nameInput.addEventListener('input', triggerSearch);
+          if (phoneInput) phoneInput.addEventListener('input', triggerSearch);
 
           const upSlot = async (file, col, stId, prId) => {
             if (!file) return;
@@ -1100,10 +1197,20 @@
             if (error) { st.innerText = '❌ خطأ'; return; }
             const { data } = sb.storage.from('farm-images').getPublicUrl(fn);
             const info = getInfo();
-            const { data: ex } = await sb.from('tenant_images').select('id').eq('booking_date', info.booking_date).eq('period', info.period).limit(1);
-            if (ex && ex[0]) await sb.from('tenant_images').update({ [col]: data.publicUrl, customer_name: info.customer_name }).eq('id', ex[0].id);
-            else await sb.from('tenant_images').insert([{ ...info, [col]: data.publicUrl }]);
-            const p = box.querySelector(prId); p.src = data.publicUrl; p.style.display = 'block'; p.onclick = () => window.open(data.publicUrl, '_blank');
+            const { data: ex } = await sb.from('tenant_images')
+              .select('id')
+              .eq('booking_date', info.booking_date)
+              .eq('period', info.period)
+              .eq('customer_name', info.customer_name)
+              .limit(1);
+            if (ex && ex[0]) {
+              await sb.from('tenant_images').update({ [col]: data.publicUrl, phone_number: info.phone_number }).eq('id', ex[0].id);
+            } else {
+              await sb.from('tenant_images').insert([{ ...info, [col]: data.publicUrl }]);
+            }
+            const p = box.querySelector(prId);
+            p.src = data.publicUrl; p.style.display = 'block';
+            p.onclick = () => window.open(data.publicUrl, '_blank');
             st.innerText = '✅ محفوظة ومضغوطة';
           };
 
