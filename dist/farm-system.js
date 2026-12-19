@@ -1421,13 +1421,193 @@
         }
       }
     }
+    async function injectFinancialReportsInAccountsTab() {
+      const pageTxt = document.body.innerText || '';
+      if (!pageTxt.includes('المصاريف الشهرية') || document.getElementById('deenoor-finance-report')) return;
 
+      const hostContainer = Array.from(document.querySelectorAll('div')).find(
+        el => el.innerText && el.innerText.includes('المصاريف الشهرية') && el.offsetWidth > 500 && el.offsetHeight < 500
+      )?.parentElement;
+      if (!hostContainer) return;
+
+      const wrap = document.createElement('div');
+      wrap.id = 'deenoor-finance-report';
+      wrap.style.cssText = 'margin-top:24px;padding:20px;background:#fff;border:2px solid #16a34a;border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,0.06);direction:rtl;font-family:inherit;';
+      wrap.innerHTML = `<div style="text-align:center;padding:20px;color:#166534;font-weight:bold;">⏳ جاري تحليل البيانات المالية والحجوزات...</div>`;
+      hostContainer.appendChild(wrap);
+
+      const [{ data: allBookings }, { data: allExpenses }] = await Promise.all([
+        sb.from('bookings').select('*').order('date', { ascending: true }),
+        sb.from('expenses').select('*').order('date', { ascending: true })
+      ]);
+
+      const bookings = (allBookings || []).filter(b => (b.customer_name || '').trim() !== 'صيانة');
+      const expenses = allExpenses || [];
+
+      const yearsSet = new Set([new Date().getFullYear().toString()]);
+      bookings.forEach(b => { if (b.date) yearsSet.add(String(b.date).slice(0, 4)); });
+      expenses.forEach(e => { if (e.date) yearsSet.add(String(e.date).slice(0, 4)); });
+      const yearsList = Array.from(yearsSet).sort().reverse();
+
+      const renderReportForYear = (selectedYear) => {
+        const yrBookings = bookings.filter(b => String(b.date || '').startsWith(selectedYear));
+        const yrExpenses = expenses.filter(e => String(e.date || '').startsWith(selectedYear));
+
+        // 1. تحليل الفترات (صباحي / مسائي / يوم كامل)
+        const periodsStats = {
+          morning: { label: '☀️ الفترة الصباحية', count: 0, total: 0, paid: 0 },
+          evening: { label: '🌙 الفترة المسائية', count: 0, total: 0, paid: 0 },
+          fullDay: { label: '🌟 اليوم الكامل', count: 0, total: 0, paid: 0 }
+        };
+
+        yrBookings.forEach(b => {
+          const p = b.period === 'morning' || b.period === 'صباحي' ? 'morning'
+                  : (b.period === 'evening' || b.period === 'مسائي' ? 'evening' : 'fullDay');
+          periodsStats[p].count += 1;
+          periodsStats[p].total += Number(b.total_amount || 0);
+          periodsStats[p].paid += Number(b.paid_amount || 0);
+        });
+
+        // 2. تحليل أيام الأسبوع الأكثر طلباً
+        const dayNames = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+        const dayCounts = [0, 0, 0, 0, 0, 0, 0];
+        yrBookings.forEach(b => {
+          if (!b.date) return;
+          const pts = String(b.date).slice(0, 10).split('-');
+          if (pts.length === 3) {
+            const d = new Date(Number(pts[0]), Number(pts[1]) - 1, Number(pts[2]));
+            dayCounts[d.getDay()] += 1;
+          }
+        });
+        let topDayIdx = 0;
+        dayCounts.forEach((c, idx) => { if (c > dayCounts[topDayIdx]) topDayIdx = idx; });
+
+        // 3. مقارنة الأشهر الـ 12 للسنة
+        const monthNames = ['كانون الثاني (1)', 'شباط (2)', 'آذار (3)', 'نيسان (4)', 'أيار (5)', 'حزيران (6)', 'تموز (7)', 'آب (8)', 'أيلول (9)', 'تشرين الأول (10)', 'تشرين الثاني (11)', 'كانون الأول (12)'];
+        let totalYrPaid = 0, totalYrRem = 0, totalYrExp = 0;
+
+        const monthlyRowsHtml = monthNames.map((mName, idx) => {
+          const mPrefix = `${selectedYear}-${String(idx + 1).padStart(2, '0')}`;
+          const mB = yrBookings.filter(b => String(b.date || '').startsWith(mPrefix));
+          const mE = yrExpenses.filter(e => String(e.date || '').startsWith(mPrefix));
+
+          const mPaid = mB.reduce((s, x) => s + Number(x.paid_amount || 0), 0);
+          const mRem = mB.reduce((s, x) => s + Math.max(0, Number(x.total_amount || 0) - Number(x.paid_amount || 0)), 0);
+          const mExp = mE.reduce((s, x) => s + Number(x.amount || x.cost || 0), 0);
+          const mNet = mPaid - mExp;
+
+          totalYrPaid += mPaid;
+          totalYrRem += mRem;
+          totalYrExp += mExp;
+
+          return `
+            <tr style="border-bottom:1px solid #e5e7eb;background:${mB.length > 0 || mE.length > 0 ? '#fff' : '#f9fafb'};">
+              <td style="padding:8px;font-weight:bold;">${mName}</td>
+              <td style="padding:8px;text-align:center;">${mB.length}</td>
+              <td style="padding:8px;color:#15803d;font-weight:bold;">${fmtIQD(mPaid)}</td>
+              <td style="padding:8px;color:#d97706;">${fmtIQD(mRem)}</td>
+              <td style="padding:8px;color:#dc2626;">${fmtIQD(mExp)}</td>
+              <td style="padding:8px;font-weight:bold;color:${mNet >= 0 ? '#14532d' : '#b91c1c'};">${fmtIQD(mNet)}</td>
+            </tr>
+          `;
+        }).join('');
+
+        const totalYrNet = totalYrPaid - totalYrExp;
+        const collectionRate = (totalYrPaid + totalYrRem) > 0 ? Math.round((totalYrPaid / (totalYrPaid + totalYrRem)) * 100) : 100;
+
+        wrap.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;border-bottom:2px solid #e5e7eb;padding-bottom:12px;margin-bottom:16px;">
+            <div>
+              <h3 style="margin:0;color:#14532d;font-size:18px;">📊 التقرير المالي التحليلي الشامل — مزرعة دينور DeeNooR</h3>
+              <p style="margin:3px 0 0;font-size:12px;color:#555;">تحليل الأرباح الصافية، أداء الفترات، ونسبة التحصيل المالي لعام ${selectedYear}</p>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <select id="fin-rep-year" style="padding:7px 12px;border:1.5px solid #16a34a;border-radius:8px;font-weight:bold;font-size:14px;background:#f0fdf4;">
+                ${yearsList.map(y => `<option value="${y}" ${y === selectedYear ? 'selected' : ''}>سنة ${y}</option>`).join('')}
+              </select>
+              <button id="fin-print-btn" type="button" style="background:#14532d;color:#fff;border:none;padding:8px 16px;border-radius:8px;font-weight:bold;cursor:pointer;font-size:13px;">🖨️ طباعة التقرير المالي</button>
+            </div>
+          </div>
+
+          <!-- مؤشرات الأداء الرئيسية -->
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:18px;">
+            <div style="background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:12px;text-align:center;">
+              <div style="font-size:12px;color:#166534;font-weight:bold;">عدد حجوزات السنة</div>
+              <div style="font-size:20px;font-weight:bold;color:#14532d;margin-top:4px;">${yrBookings.length} حجز</div>
+            </div>
+            <div style="background:#eff6ff;border:1px solid #93c5fd;border-radius:10px;padding:12px;text-align:center;">
+              <div style="font-size:12px;color:#1e40af;font-weight:bold;">نسبة تحصيل المبالغ</div>
+              <div style="font-size:20px;font-weight:bold;color:#1e3a8a;margin-top:4px;">${collectionRate}%</div>
+            </div>
+            <div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:10px;padding:12px;text-align:center;">
+              <div style="font-size:12px;color:#b45309;font-weight:bold;">أكثر يوم طلباً</div>
+              <div style="font-size:18px;font-weight:bold;color:#92400e;margin-top:4px;">${yrBookings.length > 0 ? `${dayNames[topDayIdx]} (${dayCounts[topDayIdx]})` : '-'}</div>
+            </div>
+            <div style="background:#f0fdf4;border:1.5px solid #16a34a;border-radius:10px;padding:12px;text-align:center;">
+              <div style="font-size:12px;color:#166534;font-weight:bold;">صافي الربح السنوي المحصّل</div>
+              <div style="font-size:18px;font-weight:bold;color:${totalYrNet >= 0 ? '#15803d' : '#dc2626'};margin-top:4px;">${fmtIQD(totalYrNet)}</div>
+            </div>
+          </div>
+
+          <!-- تحليل أداء الفترات -->
+          <h4 style="margin:0 0 8px;color:#1f2937;font-size:15px;">⏱️ تحليل الإيرادات حسب الفترة:</h4>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:18px;">
+            ${Object.values(periodsStats).map(st => `
+              <div style="border:1px solid #e5e7eb;border-radius:10px;padding:12px;background:#f8fafc;">
+                <div style="font-weight:bold;font-size:14px;color:#111;">${st.label}</div>
+                <div style="font-size:13px;color:#374151;margin-top:4px;">عدد الحجوزات: <strong>${st.count}</strong></div>
+                <div style="font-size:13px;color:#15803d;margin-top:2px;">المقبوض: <strong>${fmtIQD(st.paid)}</strong></div>
+              </div>
+            `).join('')}
+          </div>
+
+          <!-- جدول المقارنة الشهرية الـ 12 -->
+          <h4 style="margin:0 0 8px;color:#1f2937;font-size:15px;">📅 كشف المقارنة الشهرية لعام ${selectedYear}:</h4>
+          <div style="overflow-x:auto;">
+            <table style="width:100%;border-collapse:collapse;font-size:13px;text-align:right;">
+              <thead>
+                <tr style="background:#14532d;color:#fff;">
+                  <th style="padding:9px;">الشهر</th>
+                  <th style="padding:9px;text-align:center;">الحجوزات</th>
+                  <th style="padding:9px;">المدفوع المحصّل</th>
+                  <th style="padding:9px;">المتبقي (الذمم)</th>
+                  <th style="padding:9px;">المصاريف</th>
+                  <th style="padding:9px;">صافي الربح</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${monthlyRowsHtml}
+                <tr style="background:#f0fdf4;font-weight:bold;border-top:2px solid #16a34a;">
+                  <td style="padding:10px;">المجموع السنوي الكلي</td>
+                  <td style="padding:10px;text-align:center;">${yrBookings.length}</td>
+                  <td style="padding:10px;color:#15803d;">${fmtIQD(totalYrPaid)}</td>
+                  <td style="padding:10px;color:#d97706;">${fmtIQD(totalYrRem)}</td>
+                  <td style="padding:10px;color:#dc2626;">${fmtIQD(totalYrExp)}</td>
+                  <td style="padding:10px;color:${totalYrNet >= 0 ? '#14532d' : '#b91c1c'};">${fmtIQD(totalYrNet)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        `;
+
+        document.getElementById('fin-rep-year').onchange = (e) => renderReportForYear(e.target.value);
+        document.getElementById('fin-print-btn').onclick = () => window.print();
+      };
+
+      renderReportForYear(yearsList[0]);
+    }
     const obs = new MutationObserver(() => {
       injectAdminTopButtons();
       injectArchiveToolsInDataTab();
+      injectFinancialReportsInAccountsTab();
       handleBookingModalAndSearch();
     });
     obs.observe(document.body, { childList: true, subtree: true });
-    setInterval(() => { injectAdminTopButtons(); injectArchiveToolsInDataTab(); }, 1000);
+    setInterval(() => {
+      injectAdminTopButtons();
+      injectArchiveToolsInDataTab();
+      injectFinancialReportsInAccountsTab();
+    }, 1000);
   }
 })();
+
