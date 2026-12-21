@@ -275,7 +275,7 @@
         document.getElementById('back-to-login-btn').click();
       };
     }
-    // واجهة الزبائن العامة (تشمل معرض الصور التفاعلي Lightbox + السحب + التقويم)
+    // واجهة الزبائن العامة (معرض الصور التفاعلي Lightbox + السحب + التقويم)
     async function renderPublicBookingPortal() {
       await loadSettings();
       const root = document.getElementById('root');
@@ -1159,7 +1159,7 @@
         renderCustomerRows();
       };
 
-            document.getElementById('camp-vcf-btn').onclick = () => {
+      document.getElementById('camp-vcf-btn').onclick = () => {
         if (!customers.length) return alert('⚠️ لا توجد أرقام زبائن مسجلة للتنزيل بعد.');
         const vcfLines = customers.map(c =>
           `BEGIN:VCARD\r\nVERSION:3.0\r\nFN:دينور - ${c.customer_name}\r\nTEL;TYPE=CELL:+${c.phone}\r\nEND:VCARD`
@@ -1178,7 +1178,7 @@
         }, 1000);
         alert(`✅ تم تنزيل ملف جهات الاتصال (${customers.length} زبون) باسم DeeNooR_Customers.vcf!\nافتحه من التنزيلات لإضافة الأسماء لهاتفك واستخدام البث الجماعي في واتساب.`);
       };
-
+    }
 
     async function openDebtsModal() {
       await refreshAnalytics();
@@ -1316,7 +1316,9 @@
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
         a.download = `DeeNooR_Archive_${m}.json`;
+        document.body.appendChild(a);
         a.click();
+        setTimeout(() => document.body.removeChild(a), 1000);
 
         btn.innerText = '✅ تم تنزيل الأرشيف بنجاح';
         if (allMonths.length > 2) document.getElementById('arch-delete-zone').style.display = 'block';
