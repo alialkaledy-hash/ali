@@ -1159,24 +1159,19 @@
         renderCustomerRows();
       };
 
-      document.getElementById('camp-vcf-btn').onclick = () => {
+            document.getElementById('camp-vcf-btn').onclick = () => {
         if (!customers.length) return alert('⚠️ لا توجد أرقام زبائن مسجلة للتنزيل بعد.');
         const vcfLines = customers.map(c =>
           `BEGIN:VCARD\r\nVERSION:3.0\r\nFN:دينور - ${c.customer_name}\r\nTEL;TYPE=CELL:+${c.phone}\r\nEND:VCARD`
         ).join('\r\n');
-        const blob = new Blob(['\uFEFF' + vcfLines], { type: 'text/vcard;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
+        const dataUri = 'data:text/vcard;charset=utf-8,' + encodeURIComponent(vcfLines);
         const a = document.createElement('a');
-        a.href = url;
-        a.download = 'DeeNooR_Customers.vcf';
-        a.style.display = 'none';
+        a.setAttribute('href', dataUri);
+        a.setAttribute('download', 'DeeNooR_Customers.vcf');
         document.body.appendChild(a);
         a.click();
-        setTimeout(() => {
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-        }, 1000);
-        alert(`✅ تم تنزيل ملف جهات الاتصال (${customers.length} زبون) باسم DeeNooR_Customers.vcf!\nافتحه من التنزيلات لإضافة الأسماء لهاتفك واستخدام البث الجماعي في واتساب.`);
+        document.body.removeChild(a);
+        alert(`✅ تم تنزيل ملف جهات الاتصال (${customers.length} زبون) باسم DeeNooR_Customers.vcf!`);
       };
     }
 
