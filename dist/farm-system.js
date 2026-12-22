@@ -443,8 +443,6 @@
               <span style="color:#b45309;">🟡 متاح فترة واحدة</span>
               <span style="color:#dc2626;">🔴 محجوز بالكامل</span>
             </div>
-                          <span style="color:#b45309;">🌟 نهاية أسبوع / أعياد</span>
-              <span style="color:#0369a1;">☀️ صحو | ⛅ غائم | 🌧️ ممطر</span>
 
 
             <div id="pub-calendar-grid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center;"></div>
