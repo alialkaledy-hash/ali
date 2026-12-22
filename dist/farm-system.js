@@ -858,6 +858,9 @@
           <div style="grid-column:1/-1;"><label>رقم الماستر كارد / زين كاش:</label><input id="set-pay" value="${settings.payment_account}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
           <div><label>رقم واتساب الإدارة:</label><input id="set-wa" value="${settings.admin_whatsapp}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
           <div><label>رمز CallMeBot API للإشعارات:</label><input id="set-api" value="${settings.callmebot_apikey || ''}" placeholder="اختياري" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+                 <div><label>🤖 توكن بوت تليجرام (Bot Token):</label><input id="set-tg-token" value="${settings.telegram_bot_token || ''}" placeholder="123456:ABC-DEF..." style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>🆔 رقم حساب تليجرام (Chat ID):</label><input id="set-tg-chat" value="${settings.telegram_chat_id || ''}" placeholder="مثال: 123456789" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+
           <div style="grid-column:1/-1;"><label>شروط المزرعة العامة:</label><textarea id="set-rules" rows="3" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;">${String(settings.farm_rules || '').replace(/\\n/g, '\n')}</textarea></div>
         </div>
 
