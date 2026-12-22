@@ -497,16 +497,16 @@
       const periodSelect = document.getElementById('pub-period');
       const submitBtn = document.getElementById('pub-submit-btn');
 
-      function getDayBookingState(isoStr) {
-                const periods = bookedSlots
+            function getDayBookingState(isoStr) {
+        const periods = bookedSlots
           .filter(s => String(s.booking_date || s.date || '').slice(0, 10) === isoStr)
           .map(b => String(b.period || '').trim());
-
-        const hasFull = periods.includes('fullDay') || periods.includes('full') || periods.includes('full_day') || periods.includes('يوم كامل') || (periods.includes('morning') && periods.includes('evening')) || (periods.includes('صباحي') && periods.includes('مسائي'));
-        const hasMorn = periods.includes('morning') || periods.includes('صباحي');
-        const hasEve = periods.includes('evening') || periods.includes('مسائي');
+        const hasMorn = periods.some(p => p === 'morning' || p === 'صباحي' || p === 'maintenance_morning');
+        const hasEve = periods.some(p => p === 'evening' || p === 'مسائي' || p === 'maintenance_evening');
+        const hasFull = periods.some(p => p === 'fullDay' || p === 'full' || p === 'full_day' || p === 'يوم كامل' || p === 'maintenance_full_day' || p === 'maintenance') || (hasMorn && hasEve);
         return { hasFull, hasMorn, hasEve };
       }
+
 
       function updateSelectedDayUI(isoStr) {
         selectedISO = isoStr;
