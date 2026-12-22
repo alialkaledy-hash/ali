@@ -498,7 +498,10 @@
       const submitBtn = document.getElementById('pub-submit-btn');
 
       function getDayBookingState(isoStr) {
-        const periods = bookedSlots.filter(s => s.booking_date === isoStr).map(b => b.period);
+                const periods = bookedSlots
+          .filter(s => String(s.booking_date || s.date || '').slice(0, 10) === isoStr)
+          .map(b => String(b.period || '').trim());
+
         const hasFull = periods.includes('fullDay') || periods.includes('full') || periods.includes('full_day') || periods.includes('يوم كامل') || (periods.includes('morning') && periods.includes('evening')) || (periods.includes('صباحي') && periods.includes('مسائي'));
         const hasMorn = periods.includes('morning') || periods.includes('صباحي');
         const hasEve = periods.includes('evening') || periods.includes('مسائي');
