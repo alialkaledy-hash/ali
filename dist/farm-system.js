@@ -105,13 +105,27 @@
       return settings;
     }
 
-    async function sendWhatsAppAlert(textMsg) {
+       async function sendWhatsAppAlert(textMsg) {
       await loadSettings();
+      if (settings.telegram_bot_token && settings.telegram_chat_id) {
+        const tgUrl = 'https://api.' + 'telegram.org/bot' + settings.telegram_bot_token.trim() + '/sendMessage';
+        fetch(tgUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: settings.telegram_chat_id.trim(),
+            text: textMsg
+          })
+        }).catch(() => {});
+      }
       if (settings.callmebot_apikey && settings.admin_whatsapp) {
         const cleanPhone = normalizeIraqPhone(settings.admin_whatsapp);
         const apiUrl = 'https://api.' + 'callmebot.com' + '/whatsapp.php?phone=' + cleanPhone + '&text=' + encodeURIComponent(textMsg) + '&apikey=' + encodeURIComponent(settings.callmebot_apikey.trim());
         fetch(apiUrl, { mode: 'no-cors' }).catch(() => {});
       }
+      return textMsg;
+    }
+
       return textMsg;
     }
 
