@@ -283,6 +283,23 @@
 
       const { data: bookedData } = await sb.rpc('get_booked_slots');
       const bookedSlots = bookedData || [];
+            // جلب توقعات طقس بغداد للـ 14 يوماً القادمة مجاناً وبدون مفتاح API
+      const weatherMap = {};
+      try {
+        const wRes = await fetch('https://open-meteo.com');
+        const wJson = await wRes.json();
+        if (wJson && wJson.daily && Array.isArray(wJson.daily.time)) {
+          wJson.daily.time.forEach((dt, idx) => {
+            const code = wJson.daily.weathercode[idx];
+            const temp = Math.round(wJson.daily.temperature_2m_max[idx]);
+            let icon = '☀️', label = 'صحو';
+            if ([1, 2, 3, 45, 48].includes(code)) { icon = '⛅'; label = 'غائم'; }
+            else if (code >= 51) { icon = '🌧️'; label = 'ممطر'; }
+            weatherMap[dt] = { icon, label, temp };
+          });
+        }
+      } catch (e) {}
+
 
       const portal = document.createElement('div');
       portal.id = 'deenoor-public-portal';
