@@ -24,6 +24,8 @@
       payment_account: 'يرجى التواصل لمعرفة رقم الدفع',
       admin_whatsapp: '9647808860105',
       callmebot_apikey: '',
+      telegram_bot_token: '',
+      telegram_chat_id: '',
       farm_rules: '• الحفاظ على نظافة المزرعة والمسبح.\n• تثبيت الحجز يتم بعد تحويل نصف المبلغ.',
       admin_username: 'admin',
       admin_password: 'deenoor2026',
@@ -105,7 +107,7 @@
       return settings;
     }
 
-       async function sendWhatsAppAlert(textMsg) {
+    async function sendWhatsAppAlert(textMsg) {
       await loadSettings();
       if (settings.telegram_bot_token && settings.telegram_chat_id) {
         const tgUrl = 'https://api.' + 'telegram.org/bot' + settings.telegram_bot_token.trim() + '/sendMessage';
@@ -118,14 +120,11 @@
           })
         }).catch(() => {});
       }
-      if (!settings.telegram_bot_token && !settings.callmebot_apikey) {
+      if (settings.callmebot_apikey && settings.admin_whatsapp) {
         const cleanPhone = normalizeIraqPhone(settings.admin_whatsapp);
         const apiUrl = 'https://api.' + 'callmebot.com' + '/whatsapp.php?phone=' + cleanPhone + '&text=' + encodeURIComponent(textMsg) + '&apikey=' + encodeURIComponent(settings.callmebot_apikey.trim());
         fetch(apiUrl, { mode: 'no-cors' }).catch(() => {});
       }
-      return textMsg;
-    }
-
       return textMsg;
     }
 
@@ -135,7 +134,6 @@
       const text = `🌿 طلب حجز إلكتروني جديد - مزرعة دينور DeeNooR\n👤 الاسم: ${req.customer_name}\n📱 الهاتف: ${req.phone_number}\n📅 التاريخ: ${dateWithDay}${tag}\n⏰ الفترة: ${req.period}\n💰 العربون: ${fmtIQD(req.deposit_amount)}\n🧾 وصل الدفع: ${req.receipt_image_url || 'لا يوجد'}`;
       return await sendWhatsAppAlert(text);
     }
-
     async function openAdminLoginModal() {
       await loadSettings();
       document.getElementById('deenoor-login-modal')?.remove();
@@ -178,7 +176,7 @@
 
           <div id="forgot-view-box" style="display:none;padding:20px;">
             <div style="font-weight:bold;color:#92400e;font-size:14px;margin-bottom:10px;">📲 استعادة كلمة المرور السرية</div>
-            <p style="font-size:12px;color:#555;margin:0 0 12px;">يُرسل رمز الاستعادة سرياً في الخلفية إلى رقم واتساب الإدارة المسجل في CallMeBot دون إظهاره على الشاشة.</p>
+            <p style="font-size:12px;color:#555;margin:0 0 12px;">يُرسل رمز الاستعادة سرياً في الخلفية إلى تليجرام / واتساب الإدارة دون إظهاره على الشاشة.</p>
             <button id="send-rec-code-btn" type="button" style="width:100%;padding:10px;background:#d97706;color:#fff;border:none;border-radius:8px;font-weight:bold;cursor:pointer;margin-bottom:12px;">📤 إرسال رمز الاستعادة سرياً لهاتف الإدارة</button>
             <div id="rec-wa-link-area" style="margin-bottom:10px;text-align:center;"></div>
 
@@ -257,10 +255,10 @@
 
       document.getElementById('send-rec-code-btn').onclick = async () => {
         await loadSettings();
-        if (!settings.callmebot_apikey) {
+        if (!settings.telegram_bot_token && !settings.callmebot_apikey) {
           document.getElementById('rec-wa-link-area').innerHTML = `
             <div style="font-size:12px;color:#b45309;font-weight:bold;background:#fffbeb;padding:8px;border-radius:6px;border:1px solid #fcd34d;">
-              ⚠️ خدمة الإرسال التلقائي (CallMeBot) غير مفعلة حالياً.<br/>
+              ⚠️ خدمة الإرسال التلقائي (تليجرام أو CallMeBot) غير مفعلة حالياً.<br/>
               يمكنك استعادة أو تغيير كلمة المرور من لوحة تحكم Supabase الخاصة بك (جدول farm_settings) بأمان تام.
             </div>
           `;
@@ -273,7 +271,7 @@
         await sendWhatsAppAlert(msg);
         document.getElementById('rec-wa-link-area').innerHTML = `
           <div style="font-size:12px;color:#15803d;font-weight:bold;background:#f0fdf4;padding:8px;border-radius:6px;border:1px solid #bbf7d0;">
-            ✅ تم إرسال رمز الاستعادة سرياً إلى واتساب الإدارة! تفقد رسائل واتساب على هاتفك.
+            ✅ تم إرسال رمز الاستعادة سرياً إلى تليجرام / واتساب الإدارة! تفقد رسائلك الآن.
           </div>
         `;
       };
@@ -289,7 +287,7 @@
         document.getElementById('back-to-login-btn').click();
       };
     }
-    // واجهة الزبائن العامة (معرض الصور التفاعلي Lightbox + السحب + التقويم)
+    // واجهة الزبائن العامة (الطقس التلقائي + معرض الصور Lightbox + التقويم)
     async function renderPublicBookingPortal() {
       await loadSettings();
       const root = document.getElementById('root');
@@ -297,7 +295,7 @@
 
       const { data: bookedData } = await sb.rpc('get_booked_slots');
       const bookedSlots = bookedData || [];
-            // جلب توقعات طقس بغداد للـ 14 يوماً القادمة مجاناً وبدون مفتاح API
+
       const weatherMap = {};
       try {
         const wRes = await fetch('https://open-meteo.com');
@@ -313,7 +311,6 @@
           });
         }
       } catch (e) {}
-
 
       const portal = document.createElement('div');
       portal.id = 'deenoor-public-portal';
@@ -456,8 +453,9 @@
               <span style="color:#15803d;">🟢 متاح بالكامل</span>
               <span style="color:#b45309;">🟡 متاح فترة واحدة</span>
               <span style="color:#dc2626;">🔴 محجوز بالكامل</span>
+              <span style="color:#b45309;">🌟 نهاية أسبوع / أعياد</span>
+              <span style="color:#0369a1;">☀️ صحو | ⛅ غائم | 🌧️ ممطر</span>
             </div>
-
 
             <div id="pub-calendar-grid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center;"></div>
           </div>
@@ -529,7 +527,7 @@
       const periodSelect = document.getElementById('pub-period');
       const submitBtn = document.getElementById('pub-submit-btn');
 
-            function getDayBookingState(isoStr) {
+      function getDayBookingState(isoStr) {
         const periods = bookedSlots
           .filter(s => String(s.booking_date || s.date || '').slice(0, 10) === isoStr)
           .map(b => String(b.period || '').trim());
@@ -539,13 +537,13 @@
         return { hasFull, hasMorn, hasEve };
       }
 
-
       function updateSelectedDayUI(isoStr) {
         selectedISO = isoStr;
         const labelWithDay = formatWithDayName(isoStr);
         const st = getDayBookingState(isoStr);
         const dayPrices = getPricesForDate(isoStr);
         const specialBadge = dayPrices.isSpecial ? ' 🌟 [تسعيرة نهاية الأسبوع / الأعياد]' : '';
+        const wInfo = weatherMap[isoStr] ? ` | الطقس: ${weatherMap[isoStr].icon} ${weatherMap[isoStr].label} (${weatherMap[isoStr].temp}°)` : '';
 
         periodSelect.options[0].text = `صباحي (${dayPrices.morning} د.ع.)`;
         periodSelect.options[1].text = `مسائي (${dayPrices.evening} د.ع.)`;
@@ -560,21 +558,21 @@
           submitBtn.innerText = '⛔ هذا التاريخ محجوز مسبقاً (اضغط لاختيار يوم آخر)';
         } else if (st.hasMorn) {
           availBox.style.background = '#fffbeb'; availBox.style.borderColor = '#f59e0b'; availBox.style.color = '#b45309';
-          availBox.innerText = `⚠️ (${labelWithDay})${specialBadge} — الصباحي محجوز، متاح: الفترة المسائية فقط`;
+          availBox.innerText = `⚠️ (${labelWithDay})${specialBadge}${wInfo} — الصباحي محجوز، متاح: الفترة المسائية فقط`;
           periodSelect.options[0].disabled = true; periodSelect.options[2].disabled = true;
           periodSelect.value = 'مسائي';
           submitBtn.style.background = '#16a34a';
           submitBtn.innerText = '✅ إرسال وتثبيت طلب الحجز';
         } else if (st.hasEve) {
           availBox.style.background = '#fffbeb'; availBox.style.borderColor = '#f59e0b'; availBox.style.color = '#b45309';
-          availBox.innerText = `⚠️ (${labelWithDay})${specialBadge} — المسائي محجوز، متاح: الفترة الصباحية فقط`;
+          availBox.innerText = `⚠️ (${labelWithDay})${specialBadge}${wInfo} — المسائي محجوز، متاح: الفترة الصباحية فقط`;
           periodSelect.options[1].disabled = true; periodSelect.options[2].disabled = true;
           periodSelect.value = 'صباحي';
           submitBtn.style.background = '#16a34a';
           submitBtn.innerText = '✅ إرسال وتثبيت طلب الحجز';
         } else {
           availBox.style.background = '#f0fdf4'; availBox.style.borderColor = '#16a34a'; availBox.style.color = '#166534';
-          availBox.innerText = `✅ (${labelWithDay})${specialBadge} — متاح بالكامل (صباحي / مسائي / يوم كامل)`;
+          availBox.innerText = `✅ (${labelWithDay})${specialBadge}${wInfo} — متاح بالكامل (صباحي / مسائي / يوم كامل)`;
           submitBtn.style.background = '#16a34a';
           submitBtn.innerText = '✅ إرسال وتثبيت طلب الحجز';
         }
@@ -617,7 +615,10 @@
 
           html += `
             <div data-iso="${iso}" data-past="${isPast ? '1' : '0'}" style="background:${bg};border:${border};color:${color};border-radius:8px;padding:7px 2px;cursor:pointer;user-select:none;">
-              <div style="font-weight:bold;font-size:14px;">${day}</div>
+              <div style="display:flex;justify-content:space-between;align-items:center;padding:0 3px;">
+                <span style="font-weight:bold;font-size:14px;">${day}</span>
+                ${weatherMap[iso] ? `<span title="${weatherMap[iso].label}" style="font-size:11px;">${weatherMap[iso].icon}${weatherMap[iso].temp}°</span>` : ''}
+              </div>
               <div style="font-size:10px;margin-top:2px;">${statusTxt}</div>
             </div>
           `;
@@ -685,10 +686,12 @@
         submitBtn.disabled = true; submitBtn.innerText = '⏳ جاري التحقق وإرسال الطلب...';
 
         const { data: liveSlots } = await sb.rpc('get_booked_slots');
-        const liveTaken = (liveSlots || []).filter(s => s.booking_date === selectedISO).map(b => b.period);
-        const conflict = liveTaken.includes('fullDay') || liveTaken.includes('full') || liveTaken.includes('full_day') || (period === 'يوم كامل' && liveTaken.length > 0) ||
-          (period === 'صباحي' && (liveTaken.includes('morning') || liveTaken.includes('صباحي'))) ||
-          (period === 'مسائي' && (liveTaken.includes('evening') || liveTaken.includes('مسائي')));
+        const liveTaken = (liveSlots || []).filter(s => String(s.booking_date || s.date || '').slice(0, 10) === selectedISO).map(b => String(b.period || '').trim());
+        const liveMorn = liveTaken.some(p => p === 'morning' || p === 'صباحي' || p === 'maintenance_morning');
+        const liveEve = liveTaken.some(p => p === 'evening' || p === 'مسائي' || p === 'maintenance_evening');
+        const liveFull = liveTaken.some(p => p === 'fullDay' || p === 'full' || p === 'full_day' || p === 'يوم كامل' || p === 'maintenance_full_day' || p === 'maintenance') || (liveMorn && liveEve);
+
+        const conflict = liveFull || (period === 'يوم كامل' && (liveMorn || liveEve)) || (period === 'صباحي' && liveMorn) || (period === 'مسائي' && liveEve);
 
         if (conflict) {
           submitBtn.disabled = false; submitBtn.innerText = '✅ إرسال وتثبيت طلب الحجز';
@@ -735,7 +738,7 @@
     }
 
     // =========================================================
-    // لوحة تحكم الإدارة (جميع الميزات + إدارة معرض الصور + التقارير)
+    // لوحة تحكم الإدارة (تليجرام + واتساب + المعرض + التقارير)
     // =========================================================
     loadSettings();
 
@@ -857,10 +860,9 @@
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:13px;">
           <div style="grid-column:1/-1;"><label>رقم الماستر كارد / زين كاش:</label><input id="set-pay" value="${settings.payment_account}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
           <div><label>رقم واتساب الإدارة:</label><input id="set-wa" value="${settings.admin_whatsapp}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>رمز CallMeBot API للإشعارات:</label><input id="set-api" value="${settings.callmebot_apikey || ''}" placeholder="اختياري" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-                 <div><label>🤖 توكن بوت تليجرام (Bot Token):</label><input id="set-tg-token" value="${settings.telegram_bot_token || ''}" placeholder="123456:ABC-DEF..." style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>رمز CallMeBot API (واتساب):</label><input id="set-api" value="${settings.callmebot_apikey || ''}" placeholder="اختياري" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>🤖 توكن بوت تليجرام (Bot Token):</label><input id="set-tg-token" value="${settings.telegram_bot_token || ''}" placeholder="123456:ABC-DEF..." style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
           <div><label>🆔 رقم حساب تليجرام (Chat ID):</label><input id="set-tg-chat" value="${settings.telegram_chat_id || ''}" placeholder="مثال: 123456789" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-
           <div style="grid-column:1/-1;"><label>شروط المزرعة العامة:</label><textarea id="set-rules" rows="3" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;">${String(settings.farm_rules || '').replace(/\\n/g, '\n')}</textarea></div>
         </div>
 
@@ -966,9 +968,8 @@
           payment_account: document.getElementById('set-pay').value,
           admin_whatsapp: normalizeIraqPhone(document.getElementById('set-wa').value),
           callmebot_apikey: document.getElementById('set-api').value.trim(),
-                    telegram_bot_token: document.getElementById('set-tg-token').value.trim(),
+          telegram_bot_token: document.getElementById('set-tg-token').value.trim(),
           telegram_chat_id: document.getElementById('set-tg-chat').value.trim(),
-
           farm_rules: document.getElementById('set-rules').value
         };
         await sb.from('farm_settings').update(updated).eq('id', 1);
@@ -1038,758 +1039,4 @@
         `;
       }).join('');
     }
-    window._toggleEditReq = (reqId) => {
-      const panel = document.getElementById(`req-edit-panel-${reqId}`);
-      if (panel) panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
-    };
-
-    window._approveReq = async (reqId) => {
-      const req = pendingRequests.find(x => x.id === reqId);
-      if (!req) return;
-      const pMap = { 'صباحي': 'morning', 'مسائي': 'evening', 'يوم كامل': 'fullDay' };
-      const dbPeriod = pMap[req.period] || req.period;
-
-      const { data: existingBookings } = await sb.from('bookings')
-        .select('id, period')
-        .eq('date', req.booking_date);
-
-      if (existingBookings && existingBookings.length > 0) {
-        const takenPeriods = existingBookings.map(b => b.period);
-        const isConflict =
-          takenPeriods.includes('fullDay') ||
-          takenPeriods.includes('full') ||
-          takenPeriods.includes('full_day') ||
-          dbPeriod === 'fullDay' ||
-          takenPeriods.includes(dbPeriod);
-
-        if (isConflict) {
-          alert(`❌ عذراً، هذا التاريخ (${formatWithDayName(req.booking_date)}) والفترة (${req.period}) محجوزان مسبقاً في التقويم!`);
-          return;
-        }
-      }
-
-      const dayPrices = getPricesForDate(req.booking_date);
-      const fallbackPriceStr = req.period === 'صباحي' ? dayPrices.morning : (req.period === 'مسائي' ? dayPrices.evening : dayPrices.full_day);
-      const fallbackTotal = Number(String(fallbackPriceStr).replace(/,/g, '')) || (Number(req.deposit_amount || 0) * 2);
-
-      const totalInput = document.getElementById(`req-total-${reqId}`);
-      const paidInput = document.getElementById(`req-paid-${reqId}`);
-      const addrInput = document.getElementById(`req-addr-${reqId}`);
-      const notesInput = document.getElementById(`req-notes-${reqId}`);
-
-      const totalNum = totalInput ? Number(totalInput.value || 0) : fallbackTotal;
-      const paidNum = paidInput ? Number(paidInput.value || 0) : Number(req.deposit_amount || 0);
-      const remNum = Math.max(0, totalNum - paidNum);
-      const addressVal = (addrInput && addrInput.value.trim()) ? addrInput.value.trim() : 'حجز إلكتروني - مزرعة دينور';
-      const notesVal = (notesInput && notesInput.value.trim()) ? notesInput.value.trim() : 'حجز إلكتروني معتمد';
-
-      const { error } = await sb.from('bookings').insert([{
-        customer_name: req.customer_name,
-        phone_number: req.phone_number,
-        address: addressVal,
-        date: req.booking_date,
-        period: dbPeriod,
-        total_amount: totalNum,
-        paid_amount: paidNum,
-        remaining_amount: remNum,
-        notes: notesVal
-      }]);
-
-      if (error) {
-        alert(`❌ تعذر تثبيت الحجز: ${error.message}`);
-        return;
-      }
-
-      const parts = req.booking_date.split('-');
-      const dmy = parts.length === 3 ? `${parts[2]}-${parts[1]}-${parts[0]}` : req.booking_date;
-      await sb.from('tenant_images').insert([{
-        customer_name: req.customer_name, phone_number: req.phone_number,
-        booking_date: dmy, period: req.period,
-        image_url: req.identity_image_url || '', other_document_url: req.receipt_image_url || ''
-      }]);
-
-      await sb.from('online_booking_requests').update({ status: 'approved' }).eq('id', reqId);
-      alert(`✅ تم تثبيت الحجز ليوم (${formatWithDayName(req.booking_date)}) في التقويم بنجاح!`);
-      window.location.reload();
-    };
-
-    window._rejectReq = async (reqId) => {
-      if (!confirm('رفض وحذف هذا الطلب؟')) return;
-      await sb.from('online_booking_requests').delete().eq('id', reqId);
-      document.getElementById('farm-generic-modal')?.remove();
-      refreshAnalytics();
-    };
-
-    async function openCampaignModal() {
-      const { data } = await sb.from('bookings').select('customer_name, phone_number').order('id', { ascending: false });
-      const uniqueMap = new Map();
-      (data || []).forEach(row => {
-        const name = (row.customer_name || '').trim();
-        const wa = normalizeIraqPhone(row.phone_number);
-        if (!name || name === 'صيانة' || wa.length < 10) return;
-        if (!uniqueMap.has(wa)) {
-          uniqueMap.set(wa, { customer_name: name, phone: wa });
-        } else if (name.length > uniqueMap.get(wa).customer_name.length) {
-          uniqueMap.get(wa).customer_name = name;
-        }
-      });
-
-      const customers = Array.from(uniqueMap.values());
-      const sentSet = new Set();
-
-      const overlay = createBaseModal(`📢 حملة دعائية خاصة لجميع الزبائن (${customers.length} رقم فريد)`, '#047857');
-      const body = overlay.querySelector('.m-body');
-
-      body.innerHTML = `
-        <div style="background:#ecfdf5;border:1px solid #6ee7b7;border-radius:8px;padding:10px;margin-bottom:12px;font-size:12px;color:#065f46;">
-          🔒 <strong>خصوصية 100%:</strong> تُرسل الرسائل كمحادثات فردية خاصة لكل زبون على حدة دون أي كروب مشترك ودون أن يرى أحد أرقام الآخرين.
-        </div>
-
-        <label style="display:block;font-weight:bold;font-size:13px;margin-bottom:4px;">نص الرسالة الدعائية (استخدم {الاسم} لإدراج اسم كل زبون تلقائياً):</label>
-        <textarea id="camp-msg-text" rows="3" style="width:100%;box-sizing:border-box;padding:9px;border:1.5px solid #10b981;border-radius:8px;margin-bottom:10px;font-family:inherit;">مرحباً {الاسم} 🌿، يسعدنا دعوتكم لزيارة مزرعة دينور DeeNooR والاستمتاع بأجوائنا العائلية المميزة. للحجز والاستعلام المباشر: https://vercel.app ✨</textarea>
-
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
-          <button id="camp-next-btn" type="button" style="flex:1;background:#16a34a;color:#fff;border:none;padding:10px 14px;border-radius:8px;font-weight:bold;cursor:pointer;font-size:13px;">🚀 إرسال للزبون التالي (0 / ${customers.length})</button>
-          <button id="camp-vcf-btn" type="button" style="background:#1e40af;color:#fff;border:none;padding:10px 14px;border-radius:8px;font-weight:bold;cursor:pointer;font-size:13px;">📥 تنزيل ملف جهات اتصال (VCF) للبث الجماعي</button>
-        </div>
-
-        <div id="camp-list-container" style="max-height:320px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:8px;"></div>
-      `;
-
-      const renderCustomerRows = () => {
-        const tpl = document.getElementById('camp-msg-text').value;
-        const container = document.getElementById('camp-list-container');
-        container.innerHTML = customers.map((c, idx) => {
-          const isSent = sentSet.has(c.phone);
-          const msg = tpl.replace(/\{الاسم\}/g, c.customer_name);
-          const href = 'https://' + 'wa.me/' + c.phone + '?text=' + encodeURIComponent(msg);
-          return `
-            <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #f3f4f6;background:${isSent ? '#f0fdf4' : '#fff'};">
-              <div>
-                <span style="font-weight:bold;font-size:13px;">${idx + 1}. ${c.customer_name}</span>
-                <span style="color:#6b7280;font-size:12px;margin-right:6px;">(${c.phone})</span>
-              </div>
-              <a href="${href}" target="_blank" data-wa="${c.phone}" class="camp-send-link" style="background:${isSent ? '#6b7280' : '#16a34a'};color:#fff;padding:5px 12px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:bold;">
-                ${isSent ? '✅ تم الإرسال' : '💬 إرسال خاص'}
-              </a>
-            </div>
-          `;
-        }).join('') || '<div style="padding:20px;text-align:center;color:#666;">لا توجد أرقام زبائن مسجلة بعد.</div>';
-
-        document.getElementById('camp-next-btn').innerText = `🚀 إرسال للزبون التالي (${sentSet.size} / ${customers.length})`;
-
-        Array.from(container.querySelectorAll('.camp-send-link')).forEach(a => {
-          a.onclick = () => {
-            sentSet.add(a.dataset.wa);
-            setTimeout(renderCustomerRows, 300);
-          };
-        });
-      };
-
-      document.getElementById('camp-msg-text').oninput = renderCustomerRows;
-      renderCustomerRows();
-
-      document.getElementById('camp-next-btn').onclick = () => {
-        const nextCust = customers.find(c => !sentSet.has(c.phone));
-        if (!nextCust) return alert('🎉 تم الإرسال لجميع الزبائن في القائمة بنجاح!');
-        sentSet.add(nextCust.phone);
-        const tpl = document.getElementById('camp-msg-text').value;
-        const msg = tpl.replace(/\{الاسم\}/g, nextCust.customer_name);
-        const href = 'https://' + 'wa.me/' + nextCust.phone + '?text=' + encodeURIComponent(msg);
-        window.open(href, '_blank');
-        renderCustomerRows();
-      };
-
-            document.getElementById('camp-vcf-btn').onclick = () => {
-        if (!customers.length) return alert('⚠️ لا توجد أرقام زبائن مسجلة للتنزيل بعد.');
-        const vcfLines = customers.map(c =>
-          `BEGIN:VCARD\r\nVERSION:3.0\r\nFN:دينور - ${c.customer_name}\r\nTEL;TYPE=CELL:+${c.phone}\r\nEND:VCARD`
-        ).join('\r\n');
-        const dataUri = 'data:text/vcard;charset=utf-8,' + encodeURIComponent(vcfLines);
-        const a = document.createElement('a');
-        a.setAttribute('href', dataUri);
-        a.setAttribute('download', 'DeeNooR_Customers.vcf');
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        alert(`✅ تم تنزيل ملف جهات الاتصال (${customers.length} زبون) باسم DeeNooR_Customers.vcf!`);
-      };
-    }
-
-    async function openDebtsModal() {
-      await refreshAnalytics();
-      const overlay = createBaseModal('🔔 سجل الديون والمبالغ المتبقية بذمة العملاء', '#b91c1c');
-      const body = overlay.querySelector('.m-body');
-      const total = debtsCache.reduce((s, x) => s + x._rem, 0);
-      body.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;background:#fef2f2;padding:10px;border-radius:8px;margin-bottom:10px;font-weight:bold;">
-          <span>الإجمالي: <span style="color:#dc2626;">${fmtIQD(total)}</span> (${debtsCache.length} حجوزات)</span>
-          <button id="do-print-debts" style="background:#b91c1c;color:#fff;border:none;padding:6px 12px;border-radius:6px;cursor:pointer;font-weight:bold;">🖨️ طباعة الكشف</button>
-        </div>
-        <table style="width:100%;border-collapse:collapse;font-size:13px;text-align:right;">
-          <tr style="background:#f3f4f6;"><th style="padding:8px;">العميل</th><th style="padding:8px;">التاريخ</th><th style="padding:8px;">المتبقي</th><th style="padding:8px;">واتساب</th></tr>
-          ${debtsCache.map(d => {
-            const wa = normalizeIraqPhone(d.phone_number);
-            const dLabel = formatWithDayName(d.date);
-            const msg = `مرحباً ${d.customer_name}، تذكير بالمبلغ المتبقي (${fmtIQD(d._rem)}) عن حجز مزرعة دينور بتاريخ ${dLabel}.`;
-            const waHref = 'https://' + 'wa.me/' + wa + '?text=' + encodeURIComponent(msg);
-            return `<tr style="border-bottom:1px solid #eee;">
-              <td style="padding:8px;font-weight:bold;">${d.customer_name}</td>
-              <td style="padding:8px;">${dLabel}</td>
-              <td style="padding:8px;color:#dc2626;font-weight:bold;">${fmtIQD(d._rem)}</td>
-              <td style="padding:8px;">${wa ? `<a href="${waHref}" target="_blank" style="background:#16a34a;color:#fff;padding:4px 8px;border-radius:5px;text-decoration:none;font-size:12px;">💬 تذكير</a>` : '-'}</td>
-            </tr>`;
-          }).join('')}
-        </table>
-      `;
-      document.getElementById('do-print-debts').onclick = () => window.print();
-    }
-
-    async function openVipModal() {
-      await refreshAnalytics();
-      const overlay = createBaseModal('⭐ قائمة عملاء VIP والرسائل الترويجية', '#b45309');
-      const body = overlay.querySelector('.m-body');
-      body.innerHTML = `
-        <textarea id="vip-msg-box" rows="2" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid #fcd34d;border-radius:8px;margin-bottom:10px;font-family:inherit;">مرحباً {الاسم} ⭐، بصفتكم من عملاء VIP في مزرعة دينور DeeNooR، يسعدنا دعوتكم لزيارتنا مجدداً مع خصم خاص لزبائننا الدائمين 🌿</textarea>
-        <div id="vip-rows"></div>
-      `;
-      const renderRows = () => {
-        const tpl = document.getElementById('vip-msg-box').value;
-        document.getElementById('vip-rows').innerHTML = vipCache.map(v => {
-          const wa = normalizeIraqPhone(v.phone_number);
-          const link = 'https://' + 'wa.me/' + wa + '?text=' + encodeURIComponent(tpl.replace(/\{الاسم\}/g, v.customer_name));
-          return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px;border-bottom:1px solid #fef3c7;">
-            <div><strong>⭐ ${v.customer_name}</strong> <span style="color:#b45309;font-size:12px;">(${v.visits} زيارات)</span></div>
-            ${wa ? `<a href="${link}" target="_blank" style="background:#16a34a;color:#fff;padding:5px 10px;border-radius:6px;text-decoration:none;font-size:12px;font-weight:bold;">📣 إرسال عرض</a>` : ''}
-          </div>`;
-        }).join('') || '<div style="text-align:center;color:#666;">لا يوجد عملاء بأكثر من زيارة بعد</div>';
-      };
-      document.getElementById('vip-msg-box').oninput = renderRows;
-      renderRows();
-    }
-
-    function createBaseModal(title, color) {
-      document.getElementById('farm-generic-modal')?.remove();
-      const ov = document.createElement('div');
-      ov.id = 'farm-generic-modal';
-      ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:99995;display:flex;align-items:center;justify-content:center;padding:15px;direction:rtl;font-family:inherit;';
-      ov.innerHTML = `
-        <div style="background:#fff;width:100%;max-width:780px;max-height:88vh;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;">
-          <div style="background:${color};color:#fff;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;font-weight:bold;">
-            <span>${title}</span>
-            <button id="close-gen-m" style="background:rgba(255,255,255,0.2);color:#fff;border:none;width:28px;height:28px;border-radius:6px;cursor:pointer;font-weight:bold;">×</button>
-          </div>
-          <div class="m-body" style="padding:16px;overflow-y:auto;flex:1;"></div>
-        </div>
-      `;
-      document.body.appendChild(ov);
-      ov.onclick = (e) => { if (e.target === ov || e.target.id === 'close-gen-m') ov.remove(); };
-      return ov;
-    }
-
-    async function injectArchiveToolsInDataTab() {
-      if (!(document.body.innerText || '').includes('إدارة البيانات') || document.getElementById('deenoor-archive-box')) return;
-      const target = Array.from(document.querySelectorAll('h2, h3, div')).find(el => el.children.length === 0 && el.innerText && el.innerText.includes('تصدير البيانات'));
-      if (!target || !target.parentElement) return;
-
-      const box = document.createElement('div');
-      box.id = 'deenoor-archive-box';
-      box.style.cssText = 'margin-top:20px;padding:16px;border:2px solid #16a34a;border-radius:12px;background:#f0fdf4;text-align:right;';
-      box.innerHTML = `
-        <h3 style="margin:0 0 8px;color:#14532d;font-size:17px;">📦 الأرشفة الذكية بالأشهر الأقدم وحماية المساحة السحابية</h3>
-        <p style="font-size:13px;color:#333;margin:0 0 12px;">يُحافظ النظام تلقائياً على أحدث شهرين في السحابة، ويتيح لك تصدير الأشهر الأقدم مع صورها لقراءتها من جهازك بدون إنترنت أو سحابة ثم تفريغها.</p>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
-          <select id="arch-month-select" style="padding:8px 12px;border:1.5px solid #16a34a;border-radius:8px;font-size:14px;background:#fff;"><option>جاري تحميل الأشهر...</option></select>
-          <button id="arch-export-btn" type="button" style="background:#16a34a;color:#fff;border:none;padding:9px 16px;border-radius:8px;font-weight:bold;cursor:pointer;">⬇️ تنزيل أرشيف الشهر (مع الصور)</button>
-          <label for="arch-local-file" style="background:#2563eb;color:#fff;padding:9px 16px;border-radius:8px;font-weight:bold;cursor:pointer;">📂 قراءة أرشيف من الجهاز (بدون سحابة)</label>
-          <input type="file" id="arch-local-file" accept=".json" style="display:none;" />
-        </div>
-        <div id="arch-delete-zone" style="display:none;background:#fef2f2;border:1px solid #fecaca;padding:10px;border-radius:8px;margin-top:10px;">
-          <span style="font-size:13px;color:#991b1b;font-weight:bold;">⚠️ لتفريغ هذا الشهر من السحابة بعد تنزيل النسخة، اكتب كلمة (حذف): </span>
-          <input id="arch-confirm-word" placeholder="حذف" style="padding:5px 8px;border:1px solid #dc2626;border-radius:6px;width:80px;" />
-          <button id="arch-delete-btn" type="button" style="background:#dc2626;color:#fff;border:none;padding:6px 14px;border-radius:6px;font-weight:bold;cursor:pointer;">🗑️ حذف الشهر من السحابة</button>
-        </div>
-      `;
-      target.parentElement.parentElement.appendChild(box);
-
-      const { data: allB } = await sb.from('bookings').select('date').order('date', { ascending: true });
-      const monthsSet = new Set((allB || []).map(x => String(x.date || '').slice(0, 7)).filter(m => m.length === 7));
-      const allMonths = Array.from(monthsSet).sort();
-      const archivableMonths = allMonths.length > 2 ? allMonths.slice(0, allMonths.length - 2) : allMonths;
-
-      const sel = document.getElementById('arch-month-select');
-      sel.innerHTML = archivableMonths.length
-        ? archivableMonths.map(m => `<option value="${m}">شهر ${m} (الأقدم)</option>`).join('')
-        : '<option value="">لا توجد أشهر قديمة للتفريغ حالياً</option>';
-
-      document.getElementById('arch-export-btn').onclick = async () => {
-        const m = sel.value;
-        if (!m) return alert('لا يوجد شهر محدد');
-        const btn = document.getElementById('arch-export-btn');
-        btn.innerText = '⏳ جاري تجميع البيانات والصور...';
-
-        const { data: bData } = await sb.from('bookings').select('*').gte('date', `${m}-01`).lte('date', `${m}-31`);
-        const { data: iData } = await sb.from('tenant_images').select('*');
-        const mParts = m.split('-');
-        const monthImages = (iData || []).filter(img => (img.booking_date || '').endsWith(`-${mParts[1]}-${mParts[0]}`));
-
-        for (const imgRec of monthImages) {
-          for (const field of ['image_url', 'other_document_url']) {
-            if (imgRec[field] && imgRec[field].startsWith('http')) {
-              try {
-                const resp = await fetch(imgRec[field]);
-                const blob = await resp.blob();
-                imgRec[field + '_offline'] = await new Promise(res => {
-                  const r = new FileReader(); r.onloadend = () => res(r.result); r.readAsDataURL(blob);
-                });
-              } catch (e) {}
-            }
-          }
-        }
-
-        const backupObj = { farm: 'DeeNooR', month: m, exported_at: new Date().toISOString(), bookings: bData || [], images: monthImages };
-        const blob = new Blob([JSON.stringify(backupObj)], { type: 'application/json' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `DeeNooR_Archive_${m}.json`;
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(() => document.body.removeChild(a), 1000);
-
-        btn.innerText = '✅ تم تنزيل الأرشيف بنجاح';
-        if (allMonths.length > 2) document.getElementById('arch-delete-zone').style.display = 'block';
-      };
-
-      document.getElementById('arch-delete-btn').onclick = async () => {
-        const m = sel.value;
-        if (document.getElementById('arch-confirm-word').value.trim() !== 'حذف') return alert('يرجى كتابة كلمة (حذف) للتأكيد');
-        await sb.from('bookings').delete().gte('date', `${m}-01`).lte('date', `${m}-31`);
-        alert(`✅ تم تفريغ حجوزات شهر ${m} من السحابة لتوفير المساحة!`);
-        window.location.reload();
-      };
-
-      document.getElementById('arch-local-file').onchange = (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-          try {
-            const parsed = JSON.parse(ev.target.result);
-            const ov = createBaseModal(`📂 أرشيف محلي من الجهاز — شهر ${parsed.month || ''}`, '#1e40af');
-            const b = ov.querySelector('.m-body');
-            b.innerHTML = `<div style="margin-bottom:10px;font-weight:bold;color:#1e40af;">عدد الحجوزات المؤرشفة: ${(parsed.bookings || []).length} (تُقرأ من جهازك مباشرة دون السحابة)</div>` +
-              (parsed.bookings || []).map(bk => {
-                const imgs = (parsed.images || []).filter(im => im.customer_name === bk.customer_name);
-                return `<div style="border:1px solid #ddd;border-radius:8px;padding:10px;margin-bottom:8px;">
-                  <div><strong>${bk.customer_name}</strong> | 📱 ${bk.phone_number || '-'} | 📅 ${formatWithDayName(bk.date)} | 💰 المدفوع: ${fmtIQD(bk.paid_amount)}</div>
-                  <div style="display:flex;gap:8px;margin-top:6px;">
-                    ${imgs.map(im => `
-                      ${im.image_url_offline ? `<img src="${im.image_url_offline}" style="width:70px;height:70px;object-fit:cover;border-radius:6px;border:1px solid #ccc;">` : ''}
-                      ${im.other_document_url_offline ? `<img src="${im.other_document_url_offline}" style="width:70px;height:70px;object-fit:cover;border-radius:6px;border:1px solid #ccc;">` : ''}
-                    `).join('')}
-                  </div>
-                </div>`;
-              }).join('');
-          } catch (err) { alert('ملف الأرشيف غير صالح'); }
-        };
-        reader.readAsText(file);
-      };
-    }
-
-    async function injectFinancialReportsInAccountsTab() {
-      const pageTxt = document.body.innerText || '';
-      if (!pageTxt.includes('المصاريف الشهرية') || document.getElementById('deenoor-finance-report')) return;
-
-      const hostContainer = Array.from(document.querySelectorAll('div')).find(
-        el => el.innerText && el.innerText.includes('المصاريف الشهرية') && el.offsetWidth > 500 && el.offsetHeight < 500
-      )?.parentElement;
-      if (!hostContainer) return;
-
-      const wrap = document.createElement('div');
-      wrap.id = 'deenoor-finance-report';
-      wrap.style.cssText = 'margin-top:24px;padding:20px;background:#fff;border:2px solid #16a34a;border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,0.06);direction:rtl;font-family:inherit;';
-      wrap.innerHTML = `<div style="text-align:center;padding:20px;color:#166534;font-weight:bold;">⏳ جاري تحليل البيانات المالية والحجوزات...</div>`;
-      hostContainer.appendChild(wrap);
-
-      const [{ data: allBookings }, { data: allExpenses }] = await Promise.all([
-        sb.from('bookings').select('*').order('date', { ascending: true }),
-        sb.from('expenses').select('*').order('date', { ascending: true })
-      ]);
-
-      const bookings = (allBookings || []).filter(b => (b.customer_name || '').trim() !== 'صيانة');
-      const expenses = allExpenses || [];
-
-      const yearsSet = new Set([new Date().getFullYear().toString()]);
-      bookings.forEach(b => { if (b.date) yearsSet.add(String(b.date).slice(0, 4)); });
-      expenses.forEach(e => { if (e.date) yearsSet.add(String(e.date).slice(0, 4)); });
-      const yearsList = Array.from(yearsSet).sort().reverse();
-
-      const renderReportForYear = (selectedYear) => {
-        const yrBookings = bookings.filter(b => String(b.date || '').startsWith(selectedYear));
-        const yrExpenses = expenses.filter(e => String(e.date || '').startsWith(selectedYear));
-
-        const periodsStats = {
-          morning: { label: '☀️ الفترة الصباحية', count: 0, total: 0, paid: 0 },
-          evening: { label: '🌙 الفترة المسائية', count: 0, total: 0, paid: 0 },
-          fullDay: { label: '🌟 اليوم الكامل', count: 0, total: 0, paid: 0 }
-        };
-
-        yrBookings.forEach(b => {
-          const p = b.period === 'morning' || b.period === 'صباحي' ? 'morning'
-                  : (b.period === 'evening' || b.period === 'مسائي' ? 'evening' : 'fullDay');
-          periodsStats[p].count += 1;
-          periodsStats[p].total += Number(b.total_amount || 0);
-          periodsStats[p].paid += Number(b.paid_amount || 0);
-        });
-
-        const dayNames = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
-        const dayCounts = [0, 0, 0, 0, 0, 0, 0];
-        yrBookings.forEach(b => {
-          if (!b.date) return;
-          const pts = String(b.date).slice(0, 10).split('-');
-          if (pts.length === 3) {
-            const d = new Date(Number(pts[0]), Number(pts[1]) - 1, Number(pts[2]));
-            dayCounts[d.getDay()] += 1;
-          }
-        });
-        let topDayIdx = 0;
-        dayCounts.forEach((c, idx) => { if (c > dayCounts[topDayIdx]) topDayIdx = idx; });
-
-        const monthNames = ['كانون الثاني (1)', 'شباط (2)', 'آذار (3)', 'نيسان (4)', 'أيار (5)', 'حزيران (6)', 'تموز (7)', 'آب (8)', 'أيلول (9)', 'تشرين الأول (10)', 'تشرين الثاني (11)', 'كانون الأول (12)'];
-        let totalYrPaid = 0, totalYrRem = 0, totalYrExp = 0;
-
-        const monthlyRowsHtml = monthNames.map((mName, idx) => {
-          const mPrefix = `${selectedYear}-${String(idx + 1).padStart(2, '0')}`;
-          const mB = yrBookings.filter(b => String(b.date || '').startsWith(mPrefix));
-          const mE = yrExpenses.filter(e => String(e.date || '').startsWith(mPrefix));
-
-          const mPaid = mB.reduce((s, x) => s + Number(x.paid_amount || 0), 0);
-          const mRem = mB.reduce((s, x) => s + Math.max(0, Number(x.total_amount || 0) - Number(x.paid_amount || 0)), 0);
-          const mExp = mE.reduce((s, x) => s + Number(x.amount || x.cost || 0), 0);
-          const mNet = mPaid - mExp;
-
-          totalYrPaid += mPaid;
-          totalYrRem += mRem;
-          totalYrExp += mExp;
-
-          return `
-            <tr style="border-bottom:1px solid #e5e7eb;background:${mB.length > 0 || mE.length > 0 ? '#fff' : '#f9fafb'};">
-              <td style="padding:8px;font-weight:bold;">${mName}</td>
-              <td style="padding:8px;text-align:center;">${mB.length}</td>
-              <td style="padding:8px;color:#15803d;font-weight:bold;">${fmtIQD(mPaid)}</td>
-              <td style="padding:8px;color:#d97706;">${fmtIQD(mRem)}</td>
-              <td style="padding:8px;color:#dc2626;">${fmtIQD(mExp)}</td>
-              <td style="padding:8px;font-weight:bold;color:${mNet >= 0 ? '#14532d' : '#b91c1c'};">${fmtIQD(mNet)}</td>
-            </tr>
-          `;
-        }).join('');
-
-        const totalYrNet = totalYrPaid - totalYrExp;
-        const collectionRate = (totalYrPaid + totalYrRem) > 0 ? Math.round((totalYrPaid / (totalYrPaid + totalYrRem)) * 100) : 100;
-
-        wrap.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;border-bottom:2px solid #e5e7eb;padding-bottom:12px;margin-bottom:16px;">
-            <div>
-              <h3 style="margin:0;color:#14532d;font-size:18px;">📊 التقرير المالي التحليلي الشامل — مزرعة دينور DeeNooR</h3>
-              <p style="margin:3px 0 0;font-size:12px;color:#555;">تحليل الأرباح الصافية، أداء الفترات، ونسبة التحصيل المالي لعام ${selectedYear}</p>
-            </div>
-            <div style="display:flex;align-items:center;gap:8px;">
-              <select id="fin-rep-year" style="padding:7px 12px;border:1.5px solid #16a34a;border-radius:8px;font-weight:bold;font-size:14px;background:#f0fdf4;">
-                ${yearsList.map(y => `<option value="${y}" ${y === selectedYear ? 'selected' : ''}>سنة ${y}</option>`).join('')}
-              </select>
-              <button id="fin-print-btn" type="button" style="background:#14532d;color:#fff;border:none;padding:8px 16px;border-radius:8px;font-weight:bold;cursor:pointer;font-size:13px;">🖨️ طباعة التقرير المالي</button>
-            </div>
-          </div>
-
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:18px;">
-            <div style="background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:12px;text-align:center;">
-              <div style="font-size:12px;color:#166534;font-weight:bold;">عدد حجوزات السنة</div>
-              <div style="font-size:20px;font-weight:bold;color:#14532d;margin-top:4px;">${yrBookings.length} حجز</div>
-            </div>
-            <div style="background:#eff6ff;border:1px solid #93c5fd;border-radius:10px;padding:12px;text-align:center;">
-              <div style="font-size:12px;color:#1e40af;font-weight:bold;">نسبة تحصيل المبالغ</div>
-              <div style="font-size:20px;font-weight:bold;color:#1e3a8a;margin-top:4px;">${collectionRate}%</div>
-            </div>
-            <div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:10px;padding:12px;text-align:center;">
-              <div style="font-size:12px;color:#b45309;font-weight:bold;">أكثر يوم طلباً</div>
-              <div style="font-size:18px;font-weight:bold;color:#92400e;margin-top:4px;">${yrBookings.length > 0 ? `${dayNames[topDayIdx]} (${dayCounts[topDayIdx]})` : '-'}</div>
-            </div>
-            <div style="background:#f0fdf4;border:1.5px solid #16a34a;border-radius:10px;padding:12px;text-align:center;">
-              <div style="font-size:12px;color:#166534;font-weight:bold;">صافي الربح السنوي المحصّل</div>
-              <div style="font-size:18px;font-weight:bold;color:${totalYrNet >= 0 ? '#15803d' : '#dc2626'};margin-top:4px;">${fmtIQD(totalYrNet)}</div>
-            </div>
-          </div>
-
-          <h4 style="margin:0 0 8px;color:#1f2937;font-size:15px;">⏱️ تحليل الإيرادات حسب الفترة:</h4>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:18px;">
-            ${Object.values(periodsStats).map(st => `
-              <div style="border:1px solid #e5e7eb;border-radius:10px;padding:12px;background:#f8fafc;">
-                <div style="font-weight:bold;font-size:14px;color:#111;">${st.label}</div>
-                <div style="font-size:13px;color:#374151;margin-top:4px;">عدد الحجوزات: <strong>${st.count}</strong></div>
-                <div style="font-size:13px;color:#15803d;margin-top:2px;">المقبوض: <strong>${fmtIQD(st.paid)}</strong></div>
-              </div>
-            `).join('')}
-          </div>
-
-          <h4 style="margin:0 0 8px;color:#1f2937;font-size:15px;">📅 كشف المقارنة الشهرية لعام ${selectedYear}:</h4>
-          <div style="overflow-x:auto;">
-            <table style="width:100%;border-collapse:collapse;font-size:13px;text-align:right;">
-              <thead>
-                <tr style="background:#14532d;color:#fff;">
-                  <th style="padding:9px;">الشهر</th>
-                  <th style="padding:9px;text-align:center;">الحجوزات</th>
-                  <th style="padding:9px;">المدفوع المحصّل</th>
-                  <th style="padding:9px;">المتبقي (الذمم)</th>
-                  <th style="padding:9px;">المصاريف</th>
-                  <th style="padding:9px;">صافي الربح</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${monthlyRowsHtml}
-                <tr style="background:#f0fdf4;font-weight:bold;border-top:2px solid #16a34a;">
-                  <td style="padding:10px;">المجموع السنوي الكلي</td>
-                  <td style="padding:10px;text-align:center;">${yrBookings.length}</td>
-                  <td style="padding:10px;color:#15803d;">${fmtIQD(totalYrPaid)}</td>
-                  <td style="padding:10px;color:#d97706;">${fmtIQD(totalYrRem)}</td>
-                  <td style="padding:10px;color:#dc2626;">${fmtIQD(totalYrExp)}</td>
-                  <td style="padding:10px;color:${totalYrNet >= 0 ? '#14532d' : '#b91c1c'};">${fmtIQD(totalYrNet)}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        `;
-
-        document.getElementById('fin-rep-year').onchange = (e) => renderReportForYear(e.target.value);
-        document.getElementById('fin-print-btn').onclick = () => window.print();
-      };
-
-      renderReportForYear(yearsList[0]);
-    }
-
-    function handleBookingModalAndSearch() {
-      const actionBtn = Array.from(document.querySelectorAll('button')).find(b => ['حفظ', 'تحديث'].includes((b.innerText || '').trim()));
-      if (actionBtn) {
-        let modal = actionBtn.parentElement;
-        for (let i = 0; i < 12 && modal; i++) {
-          if ((modal.innerText || '').includes('حجز جديد') || (modal.innerText || '').includes('تعديل الحجز')) break;
-          modal = modal.parentElement;
-        }
-        if (modal && !modal.querySelector('#tenant-photo-box')) {
-          const isNewBooking = (modal.innerText || '').includes('حجز جديد');
-
-          const box = document.createElement('div');
-          box.id = 'tenant-photo-box';
-          box.style.cssText = 'margin:10px 0;padding:10px;border:1.5px dashed #16a34a;border-radius:10px;background:#f0fdf4;';
-          box.innerHTML = `
-            <div id="repeat-cust-hint" style="display:none;background:#fef3c7;color:#92400e;padding:6px 10px;border-radius:6px;font-size:12px;font-weight:bold;margin-bottom:8px;"></div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <div style="background:#fff;padding:8px;border-radius:8px;text-align:center;border:1px solid #bbf7d0;">
-                <label for="f-doc1" style="background:#16a34a;color:#fff;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:bold;display:block;">📷 صورة الهوية (مضغوطة)</label>
-                <input type="file" id="f-doc1" accept="image/*" style="display:none;">
-                <div id="st-doc1" style="font-size:11px;color:#666;margin-top:4px;">لا توجد صورة</div>
-                <img id="pr-doc1" style="display:none;width:75px;height:75px;object-fit:cover;margin:6px auto 0;border-radius:6px;cursor:pointer;">
-              </div>
-              <div style="background:#fff;padding:8px;border-radius:8px;text-align:center;border:1px solid #bfdbfe;">
-                <label for="f-doc2" style="background:#2563eb;color:#fff;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:bold;display:block;">📄 مستمسك / وصل آخر</label>
-                <input type="file" id="f-doc2" accept="image/*" style="display:none;">
-                <div id="st-doc2" style="font-size:11px;color:#666;margin-top:4px;">لا توجد صورة</div>
-                <img id="pr-doc2" style="display:none;width:75px;height:75px;object-fit:cover;margin:6px auto 0;border-radius:6px;cursor:pointer;">
-              </div>
-            </div>
-          `;
-          actionBtn.parentElement.parentElement.insertBefore(box, actionBtn.parentElement);
-
-          const inps = Array.from(modal.querySelectorAll('input:not([type="file"]), textarea'));
-          const nameInput = inps[0];
-          const phoneInput = inps[1];
-          const addrInput = inps[2];
-
-          const getInfo = () => {
-            const txt = modal.innerText || '';
-            const m = txt.match(/(\d{2}-\d{2}-\d{4})/);
-            const per = txt.includes('صباحي') ? 'صباحي' : (txt.includes('مسائي') ? 'مسائي' : 'يوم كامل');
-            return {
-              customer_name: nameInput?.value.trim() || '',
-              phone_number: phoneInput?.value.trim() || '',
-              booking_date: m ? m[1] : '',
-              period: per
-            };
-          };
-
-          const resetPhotosUI = () => {
-            ['1', '2'].forEach(n => {
-              const p = box.querySelector(`#pr-doc${n}`);
-              p.src = ''; p.style.display = 'none';
-              box.querySelector(`#st-doc${n}`).innerText = 'لا توجد صورة';
-            });
-            box.querySelector('#repeat-cust-hint').style.display = 'none';
-          };
-
-          const showCustomerPhotos = (rec, fromPreviousVisit = false) => {
-            resetPhotosUI();
-            if (!rec) return;
-            let hasAny = false;
-            if (rec.image_url) {
-              const p = box.querySelector('#pr-doc1');
-              p.src = rec.image_url; p.style.display = 'block';
-              p.onclick = () => window.open(rec.image_url, '_blank');
-              box.querySelector('#st-doc1').innerText = fromPreviousVisit ? '✅ مسترجعة من زيارة سابقة' : '✅ محفوظة';
-              hasAny = true;
-            }
-            if (rec.other_document_url) {
-              const p = box.querySelector('#pr-doc2');
-              p.src = rec.other_document_url; p.style.display = 'block';
-              p.onclick = () => window.open(rec.other_document_url, '_blank');
-              box.querySelector('#st-doc2').innerText = fromPreviousVisit ? '✅ مسترجعة من زيارة سابقة' : '✅ محفوظة';
-              hasAny = true;
-            }
-            if (hasAny && fromPreviousVisit) {
-              const hint = box.querySelector('#repeat-cust-hint');
-              hint.style.display = 'block';
-              hint.innerText = `⭐ زبون سابق (${rec.customer_name}): تم استرجاع مستمسكاته المحفوظة تلقائياً!`;
-            }
-          };
-
-          const lookupCustomerHistory = async () => {
-            const info = getInfo();
-
-            if (!isNewBooking && info.booking_date && info.period) {
-              const { data } = await sb.from('tenant_images')
-                .select('*')
-                .eq('booking_date', info.booking_date)
-                .eq('period', info.period)
-                .order('id', { ascending: false })
-                .limit(1);
-              if (data && data[0] && (!info.customer_name || (data[0].customer_name || '').includes(info.customer_name))) {
-                showCustomerPhotos(data[0], false);
-                return;
-              }
-            }
-
-            if (info.customer_name.length >= 4 || info.phone_number.length >= 7) {
-              let bQuery = sb.from('bookings').select('customer_name, phone_number, address').order('id', { ascending: false }).limit(1);
-              if (info.phone_number.length >= 7) bQuery = bQuery.ilike('phone_number', `%${info.phone_number}%`);
-              else bQuery = bQuery.ilike('customer_name', `%${info.customer_name}%`);
-
-              const { data: prevBookings } = await bQuery;
-              if (prevBookings && prevBookings[0]) {
-                const pb = prevBookings[0];
-                if (phoneInput && !phoneInput.value.trim() && pb.phone_number) {
-                  phoneInput.value = pb.phone_number;
-                  phoneInput.dispatchEvent(new Event('input', { bubbles: true }));
-                }
-                if (addrInput && !addrInput.value.trim() && pb.address) {
-                  addrInput.value = pb.address;
-                  addrInput.dispatchEvent(new Event('input', { bubbles: true }));
-                }
-              }
-
-              let imgQuery = sb.from('tenant_images').select('*').order('id', { ascending: false }).limit(1);
-              if (info.phone_number.length >= 7) imgQuery = imgQuery.ilike('phone_number', `%${info.phone_number}%`);
-              else imgQuery = imgQuery.ilike('customer_name', `%${info.customer_name}%`);
-
-              const { data: prevImgs } = await imgQuery;
-              if (prevImgs && prevImgs[0]) {
-                showCustomerPhotos(prevImgs[0], true);
-              } else {
-                resetPhotosUI();
-              }
-            } else {
-              resetPhotosUI();
-            }
-          };
-
-          if (!isNewBooking) {
-            setTimeout(lookupCustomerHistory, 300);
-          }
-
-          let searchTimer = null;
-          const triggerSearch = () => {
-            clearTimeout(searchTimer);
-            searchTimer = setTimeout(lookupCustomerHistory, 500);
-          };
-          if (nameInput) nameInput.addEventListener('input', triggerSearch);
-          if (phoneInput) phoneInput.addEventListener('input', triggerSearch);
-
-          const upSlot = async (file, col, stId, prId) => {
-            if (!file) return;
-            const st = box.querySelector(stId);
-            st.innerText = '⏳ ضغط ورفع...';
-            const comp = await compressImage(file);
-            const fn = `${col}_${Date.now()}.jpg`;
-            const { error } = await sb.storage.from('farm-images').upload(fn, comp);
-            if (error) { st.innerText = '❌ خطأ'; return; }
-            const { data } = sb.storage.from('farm-images').getPublicUrl(fn);
-            const info = getInfo();
-            const { data: ex } = await sb.from('tenant_images')
-              .select('id')
-              .eq('booking_date', info.booking_date)
-              .eq('period', info.period)
-              .eq('customer_name', info.customer_name)
-              .limit(1);
-            if (ex && ex[0]) {
-              await sb.from('tenant_images').update({ [col]: data.publicUrl, phone_number: info.phone_number }).eq('id', ex[0].id);
-            } else {
-              await sb.from('tenant_images').insert([{ ...info, [col]: data.publicUrl }]);
-            }
-            const p = box.querySelector(prId);
-            p.src = data.publicUrl; p.style.display = 'block';
-            p.onclick = () => window.open(data.publicUrl, '_blank');
-            st.innerText = '✅ محفوظة ومضغوطة';
-          };
-
-          box.querySelector('#f-doc1').onchange = (e) => upSlot(e.target.files[0], 'image_url', '#st-doc1', '#pr-doc1');
-          box.querySelector('#f-doc2').onchange = (e) => upSlot(e.target.files[0], 'other_document_url', '#st-doc2', '#pr-doc2');
-        }
-      }
-
-      if ((document.body.innerText || '').includes('بحث العملاء')) {
-        const searchInp = Array.from(document.querySelectorAll('input[type="text"], input:not([type])')).find(el => !el.closest('#farm-generic-modal'));
-        if (searchInp && !searchInp.dataset.photoHooked) {
-          searchInp.dataset.photoHooked = '1';
-          let t = null;
-          searchInp.addEventListener('input', () => {
-            clearTimeout(t);
-            t = setTimeout(async () => {
-              const qVal = searchInp.value.trim();
-              document.getElementById('search-cust-photos-box')?.remove();
-              if (qVal.length < 3) return;
-              const { data } = await sb.from('tenant_images')
-                .select('*')
-                .or(`customer_name.ilike.%${qVal}%,phone_number.ilike.%${qVal}%`)
-                .order('id', { ascending: false })
-                .limit(4);
-              if (!data || data.length === 0) return;
-
-              const holder = document.createElement('div');
-              holder.id = 'search-cust-photos-box';
-              holder.style.cssText = 'max-width:900px;margin:12px auto;padding:12px;background:#f0fdf4;border:1.5px solid #16a34a;border-radius:10px;direction:rtl;';
-              holder.innerHTML = `<div style="font-weight:bold;color:#14532d;margin-bottom:8px;font-size:14px;">🪪 المستمسكات والوصولات المحفوظة للعميل (${qVal}):</div>` +
-                `<div style="display:flex;gap:12px;flex-wrap:wrap;">` +
-                data.map(item => `
-                  ${item.image_url ? `<div style="text-align:center;background:#fff;padding:6px;border-radius:8px;border:1px solid #bbf7d0;"><a href="${item.image_url}" target="_blank"><img src="${item.image_url}" style="width:110px;height:110px;object-fit:cover;border-radius:6px;display:block;"></a><div style="font-size:11px;color:#166534;margin-top:4px;font-weight:bold;">هوية (${item.booking_date || ''})</div></div>` : ''}
-                  ${item.other_document_url ? `<div style="text-align:center;background:#fff;padding:6px;border-radius:8px;border:1px solid #bfdbfe;"><a href="${item.other_document_url}" target="_blank"><img src="${item.other_document_url}" style="width:110px;height:110px;object-fit:cover;border-radius:6px;display:block;"></a><div style="font-size:11px;color:#1e40af;margin-top:4px;font-weight:bold;">وصل/مستمسك (${item.booking_date || ''})</div></div>` : ''}
-                `).join('') + `</div>`;
-
-              const card = searchInp.closest('div')?.parentElement;
-              if (card) card.appendChild(holder);
-            }, 450);
-          });
-        }
-      }
-    }
-
-    const obs = new MutationObserver(() => {
-      injectAdminTopButtons();
-      injectArchiveToolsInDataTab();
-      injectFinancialReportsInAccountsTab();
-      handleBookingModalAndSearch();
-    });
-    obs.observe(document.body, { childList: true, subtree: true });
-    setInterval(() => {
-      injectAdminTopButtons();
-      injectArchiveToolsInDataTab();
-      injectFinancialReportsInAccountsTab();
-    }, 1000);
-  }
-})();
+const wRes = await fetch('https://api.' + 'open-meteo.com');
