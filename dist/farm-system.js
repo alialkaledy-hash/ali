@@ -118,7 +118,7 @@
           })
         }).catch(() => {});
       }
-      if (settings.callmebot_apikey && settings.admin_whatsapp) {
+      if (!settings.telegram_bot_token && !settings.callmebot_apikey) {
         const cleanPhone = normalizeIraqPhone(settings.admin_whatsapp);
         const apiUrl = 'https://api.' + 'callmebot.com' + '/whatsapp.php?phone=' + cleanPhone + '&text=' + encodeURIComponent(textMsg) + '&apikey=' + encodeURIComponent(settings.callmebot_apikey.trim());
         fetch(apiUrl, { mode: 'no-cors' }).catch(() => {});
