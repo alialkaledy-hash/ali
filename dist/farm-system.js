@@ -966,6 +966,9 @@
           payment_account: document.getElementById('set-pay').value,
           admin_whatsapp: normalizeIraqPhone(document.getElementById('set-wa').value),
           callmebot_apikey: document.getElementById('set-api').value.trim(),
+                    telegram_bot_token: document.getElementById('set-tg-token').value.trim(),
+          telegram_chat_id: document.getElementById('set-tg-chat').value.trim(),
+
           farm_rules: document.getElementById('set-rules').value
         };
         await sb.from('farm_settings').update(updated).eq('id', 1);
