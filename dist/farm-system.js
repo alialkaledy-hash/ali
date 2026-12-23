@@ -865,6 +865,8 @@
           <div><label>رمز CallMeBot API (واتساب):</label><input id="set-api" value="${settings.callmebot_apikey || ''}" placeholder="اختياري" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
           <div><label>🤖 توكن بوت تليجرام (Bot Token):</label><input id="set-tg-token" value="${settings.telegram_bot_token || ''}" placeholder="123456:ABC-DEF..." style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
           <div><label>🆔 رقم حساب تليجرام (Chat ID):</label><input id="set-tg-chat" value="${settings.telegram_chat_id || ''}" placeholder="مثال: 123456789" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+                    <div style="grid-column:1/-1;"><button id="test-tg-btn" type="button" style="background:#0284c7;color:#fff;border:none;padding:7px 14px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer;">🧪 اختبار إرسال رسالة لتليجرام الآن</button> <span id="test-tg-res" style="font-size:12px;font-weight:bold;margin-right:6px;"></span></div>
+
           <div style="grid-column:1/-1;"><label>شروط المزرعة العامة:</label><textarea id="set-rules" rows="3" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;">${String(settings.farm_rules || '').replace(/\\n/g, '\n')}</textarea></div>
         </div>
 
@@ -950,6 +952,31 @@
           }
         } catch (err) {
           alert('⚠️ تعذر تفعيل البصمة على هذا الجهاز: ' + err.message);
+        }
+      };
+      document.getElementById('test-tg-btn').onclick = async () => {
+        const tok = document.getElementById('set-tg-token').value.trim();
+        const cid = document.getElementById('set-tg-chat').value.trim();
+        const resEl = document.getElementById('test-tg-res');
+        if (!tok || !cid) return alert('⚠️ يرجى إدخال Bot Token و Chat ID أولاً');
+        resEl.innerText = '⏳ جاري الاختبار...';
+        try {
+          const r = await fetch('https://api.' + 'telegram.org/bot' + tok + '/sendMessage', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chat_id: cid, text: '✅ نجح ربط بوت مزرعة دينور DeeNooR بنجاح!' })
+          });
+          const j = await r.json();
+          if (j.ok) {
+            resEl.style.color = '#15803d';
+            resEl.innerText = '✅ وصلت الرسالة لتليجرام بنجاح! اضغط حفظ بالأسفل.';
+          } else {
+            resEl.style.color = '#dc2626';
+            resEl.innerText = '❌ خطأ من تليجرام: ' + (j.description || 'تأكد من الضغط على Start في البوت');
+          }
+        } catch (e) {
+          resEl.style.color = '#dc2626';
+          resEl.innerText = '❌ تعذر الاتصال بتليجرام';
         }
       };
 
