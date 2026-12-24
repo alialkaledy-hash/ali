@@ -288,7 +288,7 @@
         document.getElementById('back-to-login-btn').click();
       };
     }
-    // واجهة الزبائن العامة (الطقس التلقائي + معرض الصور Lightbox + التقويم)
+    // واجهة الزبائن العامة (الفيديوهات + الصور Lightbox + الطقس التلقائي + التقويم)
     async function renderPublicBookingPortal() {
       await loadSettings();
       const root = document.getElementById('root');
@@ -330,16 +330,32 @@
         if (Array.isArray(parsed)) galleryImgs = parsed;
       } catch (e) {}
 
+      const isVideoUrl = u => /\.(mp4|webm|mov|ogg)(\?|$)/i.test(u) || /youtube\.com|youtu\.be|vimeo\.com/i.test(u);
+      const getEmbedUrl = u => {
+        const yt = u.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+        if (yt) return 'https://www.' + 'youtube.com' + '/embed/' + yt[1] + '?autoplay=1';
+        return u;
+      };
+
       let galleryHtml = '';
       if (galleryImgs.length > 0) {
         galleryHtml = `
           <div style="background:#fff;border:1.5px solid #bbf7d0;border-radius:14px;padding:14px;margin-bottom:18px;box-shadow:0 4px 14px rgba(0,0,0,0.05);">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
-              <div style="font-weight:bold;color:#14532d;font-size:15px;">📸 جولة مصورة في مزرعة دينور DeeNooR (${galleryImgs.length} صور):</div>
-              <button type="button" onclick="window._openGalleryViewer(0)" style="background:#16a34a;color:#fff;border:none;padding:5px 12px;border-radius:7px;font-size:12px;font-weight:bold;cursor:pointer;">🔍 تصفح الصور بالحجم الكامل</button>
+              <div style="font-weight:bold;color:#14532d;font-size:15px;">📸🎬 جولة مصورة وفيديوهات مزرعة دينور DeeNooR (${galleryImgs.length}):</div>
+              <button type="button" onclick="window._openGalleryViewer(0)" style="background:#16a34a;color:#fff;border:none;padding:5px 12px;border-radius:7px;font-size:12px;font-weight:bold;cursor:pointer;">🔍 تصفح بالحجم الكامل</button>
             </div>
             <div style="display:flex;gap:10px;overflow-x:auto;padding-bottom:6px;">
-              ${galleryImgs.map((url, idx) => `<img src="${url}" onclick="window._openGalleryViewer(${idx})" style="width:170px;height:120px;object-fit:cover;border-radius:10px;border:1.5px solid #86efac;cursor:pointer;flex-shrink:0;" />`).join('')}
+              ${galleryImgs.map((url, idx) => {
+                if (isVideoUrl(url)) {
+                  return `<div onclick="window._openGalleryViewer(${idx})" style="position:relative;width:170px;height:120px;border-radius:10px;border:1.5px solid #2563eb;cursor:pointer;flex-shrink:0;background:#0f172a;display:flex;align-items:center;justify-content:center;overflow:hidden;">
+                    ${/\.(mp4|webm|mov|ogg)(\?|$)/i.test(url) ? `<video src="${url}#t=0.5" muted playsinline style="width:100%;height:100%;object-fit:cover;opacity:0.8;"></video>` : ''}
+                    <div style="position:absolute;background:rgba(22,163,74,0.92);color:#fff;width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:18px;box-shadow:0 4px 12px rgba(0,0,0,0.4);">▶</div>
+                    <span style="position:absolute;bottom:5px;right:6px;background:rgba(0,0,0,0.7);color:#fff;font-size:10px;padding:2px 6px;border-radius:4px;">🎬 فيديو</span>
+                  </div>`;
+                }
+                return `<img src="${url}" onclick="window._openGalleryViewer(${idx})" style="width:170px;height:120px;object-fit:cover;border-radius:10px;border:1.5px solid #86efac;cursor:pointer;flex-shrink:0;" />`;
+              }).join('')}
             </div>
           </div>
         `;
@@ -360,16 +376,24 @@
           </div>
           <div style="position:relative;width:100%;max-width:900px;display:flex;align-items:center;justify-content:center;">
             <button id="lb-prev" style="position:absolute;right:8px;background:rgba(22,163,74,0.88);color:#fff;border:none;width:44px;height:44px;border-radius:50%;font-size:20px;font-weight:bold;cursor:pointer;z-index:2;">▶</button>
-            <img id="lb-img" style="max-width:100%;max-height:74vh;border-radius:12px;object-fit:contain;box-shadow:0 10px 30px rgba(0,0,0,0.5);" />
+            <div id="lb-media-stage" style="width:100%;display:flex;align-items:center;justify-content:center;"></div>
             <button id="lb-next" style="position:absolute;left:8px;background:rgba(22,163,74,0.88);color:#fff;border:none;width:44px;height:44px;border-radius:50%;font-size:20px;font-weight:bold;cursor:pointer;z-index:2;">◀</button>
           </div>
-          <div style="color:#d1d5db;font-size:12px;margin-top:10px;">اسحب الصورة يميناً أو يساراً للتنقل، أو استخدم أزرار الأسهم</div>
+          <div style="color:#d1d5db;font-size:12px;margin-top:10px;">اسحب يميناً أو يساراً للتنقل، أو استخدم أزرار الأسهم</div>
         `;
         document.body.appendChild(lb);
 
         const updateLb = () => {
-          document.getElementById('lb-img').src = galleryImgs[curIdx];
-          document.getElementById('lb-counter').innerText = `صورة ${curIdx + 1} من ${galleryImgs.length}`;
+          const itemUrl = galleryImgs[curIdx];
+          const stage = document.getElementById('lb-media-stage');
+          if (/youtube\.com|youtu\.be/i.test(itemUrl)) {
+            stage.innerHTML = `<iframe src="${getEmbedUrl(itemUrl)}" style="width:92%;max-width:800px;height:65vh;border:none;border-radius:12px;" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+          } else if (isVideoUrl(itemUrl)) {
+            stage.innerHTML = `<video src="${itemUrl}" controls autoplay playsinline style="max-width:100%;max-height:74vh;border-radius:12px;background:#000;"></video>`;
+          } else {
+            stage.innerHTML = `<img src="${itemUrl}" style="max-width:100%;max-height:74vh;border-radius:12px;object-fit:contain;box-shadow:0 10px 30px rgba(0,0,0,0.5);" />`;
+          }
+          document.getElementById('lb-counter').innerText = `${isVideoUrl(itemUrl) ? '🎬 فيديو' : '📸 صورة'} ${curIdx + 1} من ${galleryImgs.length}`;
         };
         const goNext = () => { curIdx = (curIdx + 1) % galleryImgs.length; updateLb(); };
         const goPrev = () => { curIdx = (curIdx - 1 + galleryImgs.length) % galleryImgs.length; updateLb(); };
@@ -380,9 +404,9 @@
         lb.onclick = (e) => { if (e.target === lb) lb.remove(); };
 
         let touchStartX = 0;
-        const imgEl = document.getElementById('lb-img');
-        imgEl.addEventListener('touchstart', e => { touchStartX = e.changedTouches[0].screenX; }, { passive: true });
-        imgEl.addEventListener('touchend', e => {
+        const stageEl = document.getElementById('lb-media-stage');
+        stageEl.addEventListener('touchstart', e => { touchStartX = e.changedTouches[0].screenX; }, { passive: true });
+        stageEl.addEventListener('touchend', e => {
           const diff = e.changedTouches[0].screenX - touchStartX;
           if (Math.abs(diff) > 40) {
             if (diff > 0) goNext();
@@ -740,7 +764,7 @@
     }
 
     // =========================================================
-    // لوحة تحكم الإدارة (تليجرام + واتساب + المعرض + التقارير)
+    // لوحة تحكم الإدارة (الفيديوهات + تليجرام + واتساب + التقارير)
     // =========================================================
     loadSettings();
 
@@ -825,8 +849,8 @@
         <div style="background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;padding:10px;margin-bottom:12px;">
           <div style="font-weight:bold;color:#92400e;font-size:13px;margin-bottom:8px;">🔐 إعدادات دخول الإدارة والبصمة:</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:13px;margin-bottom:8px;">
-            <div><label>اسم المستخدم (Username):</label><input id="set-adm-u" value="${settings.admin_username || 'admin'}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
-            <div><label>كلمة المرور (Password):</label><input id="set-adm-p" value="${settings.admin_password || 'deenoor2026'}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+            <div><label>اسم المستخدم (Username):</label><input id="set-adm-u" dir="ltr" value="${settings.admin_username || 'admin'}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
+            <div><label>كلمة المرور (Password):</label><input id="set-adm-p" dir="ltr" value="${settings.admin_password || 'deenoor2026'}" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;"></div>
           </div>
           <button id="register-bio-btn" type="button" style="background:#1e40af;color:#fff;border:none;padding:7px 14px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer;">👆 / 😊 تفعيل بصمة الوجه أو الإصبع لهذا الجهاز</button>
         </div>
@@ -849,7 +873,7 @@
           </div>
           <div>
             <label style="font-size:12px;font-weight:bold;">🎉 تواريخ الأعياد والمناسبات الإضافية (افصل بينها بفاصلة):</label>
-            <input id="set-holidays" value="${settings.holiday_dates || ''}" placeholder="2026-12-31, 2027-03-30" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;margin-top:3px;">
+            <input id="set-holidays" dir="ltr" value="${settings.holiday_dates || ''}" placeholder="2026-12-31, 2027-03-30" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid #ccc;border-radius:6px;margin-top:3px;">
           </div>
         </div>
 
@@ -861,39 +885,69 @@
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:13px;">
           <div style="grid-column:1/-1;"><label>رقم الماستر كارد / زين كاش:</label><input id="set-pay" value="${settings.payment_account}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>رقم واتساب الإدارة:</label><input id="set-wa" value="${settings.admin_whatsapp}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>رمز CallMeBot API (واتساب):</label><input id="set-api" value="${settings.callmebot_apikey || ''}" placeholder="اختياري" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>🤖 توكن بوت تليجرام (Bot Token):</label><input id="set-tg-token" value="${settings.telegram_bot_token || ''}" placeholder="123456:ABC-DEF..." style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-          <div><label>🆔 رقم حساب تليجرام (Chat ID):</label><input id="set-tg-chat" value="${settings.telegram_chat_id || ''}" placeholder="مثال: 123456789" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
-                    <div style="grid-column:1/-1;"><button id="test-tg-btn" type="button" style="background:#0284c7;color:#fff;border:none;padding:7px 14px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer;">🧪 اختبار إرسال رسالة لتليجرام الآن</button> <span id="test-tg-res" style="font-size:12px;font-weight:bold;margin-right:6px;"></span></div>
-
+          <div><label>رقم واتساب الإدارة:</label><input id="set-wa" dir="ltr" value="${settings.admin_whatsapp}" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>رمز CallMeBot API (واتساب):</label><input id="set-api" dir="ltr" value="${settings.callmebot_apikey || ''}" placeholder="اختياري" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>🤖 توكن بوت تليجرام (Bot Token):</label><input id="set-tg-token" dir="ltr" value="${settings.telegram_bot_token || ''}" placeholder="123456:ABC-DEF..." style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div><label>🆔 رقم حساب تليجرام (Chat ID):</label><input id="set-tg-chat" dir="ltr" value="${settings.telegram_chat_id || ''}" placeholder="مثال: 277830619" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;"></div>
+          <div style="grid-column:1/-1;"><button id="test-tg-btn" type="button" style="background:#0284c7;color:#fff;border:none;padding:7px 14px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer;">🧪 اختبار إرسال رسالة لتليجرام الآن</button> <span id="test-tg-res" style="font-size:12px;font-weight:bold;margin-right:6px;"></span></div>
           <div style="grid-column:1/-1;"><label>شروط المزرعة العامة:</label><textarea id="set-rules" rows="3" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px;">${String(settings.farm_rules || '').replace(/\\n/g, '\n')}</textarea></div>
         </div>
 
         <div style="background:#eff6ff;border:1px solid #93c5fd;border-radius:8px;padding:10px;margin-top:12px;">
-          <div style="font-weight:bold;color:#1e40af;font-size:13px;margin-bottom:8px;">🖼️ صور المزرعة المعروضة للزبائن في الصفحة الرئيسية:</div>
-          <label for="upload-gallery-inp" style="display:inline-block;background:#2563eb;color:#fff;padding:7px 14px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer;">➕ إضافة صور جديدة للمزرعة</label>
-          <input type="file" id="upload-gallery-inp" accept="image/*" multiple style="display:none;">
-          <span id="gallery-up-status" style="font-size:12px;color:#1e40af;margin-right:8px;"></span>
-          <div id="admin-gallery-list" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;"></div>
+          <div style="font-weight:bold;color:#1e40af;font-size:13px;margin-bottom:8px;">🖼️🎬 صور وفيديوهات المزرعة المعروضة للزبائن:</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+            <label for="upload-gallery-inp" style="display:inline-block;background:#2563eb;color:#fff;padding:7px 14px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer;">➕ رفع صور أو فيديو (MP4)</label>
+            <input type="file" id="upload-gallery-inp" accept="image/*,video/mp4,video/webm,video/quicktime" multiple style="display:none;">
+            <button id="add-video-url-btn" type="button" style="background:#0f766e;color:#fff;border:none;padding:7px 12px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer;">🔗 إضافة رابط فيديو يوتيوب</button>
+          </div>
+          <span id="gallery-up-status" style="font-size:12px;color:#1e40af;display:block;margin-bottom:6px;"></span>
+          <div id="admin-gallery-list" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;"></div>
         </div>
 
         <button id="save-settings-btn" style="margin-top:14px;width:100%;padding:10px;background:#16a34a;color:#fff;border:none;border-radius:8px;font-weight:bold;cursor:pointer;">💾 حفظ جميع الإعدادات فوراً</button>
       `;
 
+      document.getElementById('test-tg-btn').onclick = async () => {
+        const tok = document.getElementById('set-tg-token').value.trim();
+        const cid = document.getElementById('set-tg-chat').value.trim();
+        const resEl = document.getElementById('test-tg-res');
+        if (!tok || !cid) return alert('⚠️ يرجى إدخال Bot Token و Chat ID أولاً');
+        resEl.innerText = '⏳ جاري الاختبار...';
+        try {
+          const r = await fetch('https://api.' + 'telegram.org/bot' + tok + '/sendMessage', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chat_id: cid, text: '✅ نجح ربط بوت مزرعة دينور DeeNooR بنجاح!' })
+          });
+          const j = await r.json();
+          if (j.ok) {
+            resEl.style.color = '#15803d';
+            resEl.innerText = '✅ وصلت الرسالة لتليجرام بنجاح! اضغط حفظ بالأسفل.';
+          } else {
+            resEl.style.color = '#dc2626';
+            resEl.innerText = '❌ خطأ: ' + (j.description || 'تأكد من التوكن والآيدي');
+          }
+        } catch (e) {
+          resEl.style.color = '#dc2626';
+          resEl.innerText = '❌ تعذر الاتصال بتليجرام';
+        }
+      };
+
       let galleryArr = [];
       try { galleryArr = JSON.parse(settings.gallery_images || '[]'); } catch (e) { galleryArr = []; }
       if (!Array.isArray(galleryArr)) galleryArr = [];
+
+      const isVid = u => /\.(mp4|webm|mov|ogg)(\?|$)/i.test(u) || /youtube\.com|youtu\.be/i.test(u);
 
       const renderAdminGallery = () => {
         const listEl = document.getElementById('admin-gallery-list');
         if (!listEl) return;
         listEl.innerHTML = galleryArr.map((url, idx) => `
-          <div style="position:relative;width:85px;height:65px;border-radius:6px;overflow:hidden;border:1px solid #ccc;">
-            <img src="${url}" style="width:100%;height:100%;object-fit:cover;">
+          <div style="position:relative;width:85px;height:65px;border-radius:6px;overflow:hidden;border:1px solid #ccc;background:#0f172a;display:flex;align-items:center;justify-content:center;">
+            ${isVid(url) ? `<span style="color:#fff;font-size:11px;font-weight:bold;">🎬 فيديو</span>` : `<img src="${url}" style="width:100%;height:100%;object-fit:cover;">`}
             <button type="button" data-del-idx="${idx}" style="position:absolute;top:2px;right:2px;background:#dc2626;color:#fff;border:none;border-radius:4px;font-size:11px;padding:1px 5px;cursor:pointer;font-weight:bold;">×</button>
           </div>
-        `).join('') || '<span style="font-size:12px;color:#666;">لا توجد صور مضافة بعد.</span>';
+        `).join('') || '<span style="font-size:12px;color:#666;">لا توجد صور أو فيديوهات مضافة بعد.</span>';
 
         Array.from(listEl.querySelectorAll('[data-del-idx]')).forEach(btn => {
           btn.onclick = async () => {
@@ -907,24 +961,48 @@
       };
       renderAdminGallery();
 
+      document.getElementById('add-video-url-btn').onclick = async () => {
+        const vUrl = prompt('الصق رابط فيديو اليوتيوب أو رابط الفيديو المباشر (MP4):');
+        if (!vUrl || !vUrl.trim().startsWith('http')) return;
+        galleryArr.push(vUrl.trim());
+        const jsonStr = JSON.stringify(galleryArr);
+        await sb.from('farm_settings').update({ gallery_images: jsonStr }).eq('id', 1);
+        settings.gallery_images = jsonStr;
+        renderAdminGallery();
+      };
+
       document.getElementById('upload-gallery-inp').onchange = async (e) => {
         const files = Array.from(e.target.files || []);
         if (!files.length) return;
         const stEl = document.getElementById('gallery-up-status');
-        stEl.innerText = `⏳ جاري ضغط ورفع ${files.length} صورة...`;
+        stEl.innerText = `⏳ جاري رفع ${files.length} ملف...`;
         for (const f of files) {
-          const comp = await compressImage(f, 1100, 0.78);
-          const fn = `gallery_${Date.now()}_${Math.floor(Math.random() * 999)}.jpg`;
-          const { error } = await sb.storage.from('farm-images').upload(fn, comp);
-          if (!error) {
-            const { data } = sb.storage.from('farm-images').getPublicUrl(fn);
-            galleryArr.push(data.publicUrl);
+          if (f.type.startsWith('video/')) {
+            if (f.size > 25 * 1024 * 1024) {
+              alert(`⚠️ حجم الفيديو (${f.name}) أكبر من 25 ميجا؛ يفضل قصه أو رفعه على يوتيوب ولصق رابطه لتوفير المساحة.`);
+              continue;
+            }
+            const ext = (f.name.split('.').pop() || 'mp4').toLowerCase();
+            const fn = `video_${Date.now()}_${Math.floor(Math.random() * 999)}.${ext}`;
+            const { error } = await sb.storage.from('farm-images').upload(fn, f, { contentType: f.type });
+            if (!error) {
+              const { data } = sb.storage.from('farm-images').getPublicUrl(fn);
+              galleryArr.push(data.publicUrl);
+            }
+          } else {
+            const comp = await compressImage(f, 1100, 0.78);
+            const fn = `gallery_${Date.now()}_${Math.floor(Math.random() * 999)}.jpg`;
+            const { error } = await sb.storage.from('farm-images').upload(fn, comp);
+            if (!error) {
+              const { data } = sb.storage.from('farm-images').getPublicUrl(fn);
+              galleryArr.push(data.publicUrl);
+            }
           }
         }
         const jsonStr = JSON.stringify(galleryArr);
         await sb.from('farm_settings').update({ gallery_images: jsonStr }).eq('id', 1);
         settings.gallery_images = jsonStr;
-        stEl.innerText = '✅ تم حفظ الصور في واجهة الزبائن!';
+        stEl.innerText = '✅ تم حفظ الصور والفيديوهات في واجهة الزبائن!';
         renderAdminGallery();
       };
 
@@ -952,31 +1030,6 @@
           }
         } catch (err) {
           alert('⚠️ تعذر تفعيل البصمة على هذا الجهاز: ' + err.message);
-        }
-      };
-      document.getElementById('test-tg-btn').onclick = async () => {
-        const tok = document.getElementById('set-tg-token').value.trim();
-        const cid = document.getElementById('set-tg-chat').value.trim();
-        const resEl = document.getElementById('test-tg-res');
-        if (!tok || !cid) return alert('⚠️ يرجى إدخال Bot Token و Chat ID أولاً');
-        resEl.innerText = '⏳ جاري الاختبار...';
-        try {
-          const r = await fetch('https://api.' + 'telegram.org/bot' + tok + '/sendMessage', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ chat_id: cid, text: '✅ نجح ربط بوت مزرعة دينور DeeNooR بنجاح!' })
-          });
-          const j = await r.json();
-          if (j.ok) {
-            resEl.style.color = '#15803d';
-            resEl.innerText = '✅ وصلت الرسالة لتليجرام بنجاح! اضغط حفظ بالأسفل.';
-          } else {
-            resEl.style.color = '#dc2626';
-            resEl.innerText = '❌ خطأ من تليجرام: ' + (j.description || 'تأكد من الضغط على Start في البوت');
-          }
-        } catch (e) {
-          resEl.style.color = '#dc2626';
-          resEl.innerText = '❌ تعذر الاتصال بتليجرام';
         }
       };
 
